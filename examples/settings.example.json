@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": ".*", "hooks": [{ "type": "command", "command": "python3 examples/hooks/send_gate.py" }] },
+      { "matcher": "Read|Edit|Write|Bash", "hooks": [{ "type": "command", "command": "python3 examples/hooks/data_wall.py" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "python3 examples/open_items/open_items.py hook-prompt" }] }
+    ],
+    "SessionStart": [
+      { "matcher": "compact", "hooks": [{ "type": "command", "command": "python3 examples/open_items/open_items.py hook-compact" }] }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(find * -delete:*)",
+      "Bash(gh auth token:*)",
+      "Read(**/.env)",
+      "Read(**/.ssh/**)"
+    ]
+  }
+}
