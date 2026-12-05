@@ -54,7 +54,7 @@ flowchart TB
 
   subgraph companies["One repository per company"]
     a["Holding<br/>16 agents"]
-    b["Client 1: federation of<br/>commercial associations<br/>23 agents"]
+    b["Client 1: business<br/>network<br/>23 agents"]
     c["Client 2: recruitment company<br/>13 agents"]
   end
 
@@ -75,9 +75,8 @@ flowchart TB
 The system runs three companies today:
 
 1. **Our holding (JGM Tech):** sales, proposals, finance, site and brand, product.
-2. **A federation of commercial associations:** a lead engine that buys and cross-checks company lists, scores them A to
-   D and delivers them to the field team every 15 minutes; an offline-first field app; a knowledge base that keeps the
-   source and date of every fact; and a bot that reads recorded meetings.
+2. **A business-network client:** a lead engine for its field team, an offline-first field app and a knowledge base
+   that keeps the source and date of every fact.
 3. **A recruitment company:** its own agent team in its own repository and account, walled off from the other two.
 
 Some numbers, as of December 2026:
@@ -87,8 +86,7 @@ Some numbers, as of December 2026:
 - 8 safety locks and 95 hard-denied commands in the current setup.
 - More than 17,000 commits since June 2026 across 23 repositories, almost all of them private.
 
-What runs in production for clients, and what we sell as a service, is listed at
-[jgmtech.com.br/trabalhos](https://jgmtech.com.br/trabalhos).
+Client names and client data are never published here.
 
 ## What is in this repository
 
@@ -125,7 +123,7 @@ use, copy, modify or distribute it is granted. See [LICENSE](LICENSE). For a com
 
 **JGM Company OS** é o sistema operacional de empresa com IA no centro que a JGM Tech construiu e usa: um time de
 agentes para cada empresa, travas em tudo que envia, gasta ou apaga, e muros de dado entre as empresas. Hoje roda três
-empresas: a nossa holding, uma federação de associações comerciais e uma empresa de recrutamento.
+empresas: a nossa holding, uma rede de negócios e uma empresa de recrutamento.
 
 Peças: times de agentes por empresa; oito travas que rodam antes de cada ação (nada sai no nome do dono sem o "envia"
 dele); quatro portões que só o dono decide; muros de dado (só o método cruza de empresa); livro de pendências que
