@@ -21,4 +21,5 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: python3 examples/ci/fix_has_test.py "origin/${{ github.base_ref }}" HEAD
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 examples/ci/fix_has_test.py "origin/$BASE_REF" HEAD
