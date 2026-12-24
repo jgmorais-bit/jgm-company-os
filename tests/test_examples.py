@@ -221,6 +221,10 @@ class Notice(unittest.TestCase):
                 head = f.read(600)
             self.assertIn("Incomplete on purpose. Do not rely on it to protect anything.", head, path)
 
+    def test_send_refusal_says_the_example_also_refuses_after_the_order(self):
+        self.assertNotIn("until his latest message is just", send_gate.REFUSAL)
+        self.assertIn("a record the program writes after the order also refuses", send_gate.REFUSAL)
+
     def test_no_example_promises_to_fail_closed(self):
         for path in EXAMPLES.values():
             with open(os.path.join(ROOT, path), encoding="utf-8") as f:
@@ -294,9 +298,10 @@ class SendGateRules(Case):
             self.assertEqual(self.send(owner("send it"), entry, agent("Sending."), TOOL_RESULT), "deny", entry)
 
     def test_what_an_order_is(self):
-        """An order is the whole message: send, send it, go ahead and send, ship it, optionally with now, in plain ASCII letters."""
+        """An order is the whole message: send, ship or dispatch, optionally after ok or go ahead and, optionally followed by it, this, that, the email, the message or the reply, then now, in plain ASCII letters."""
         for text in ("send", "send it", "Send it now.", "go ahead and send", "ship it", "ok, send it",
-                     "send the email", "dispatch", "  send it!  "):
+                     "send the email", "dispatch", "  send it!  ", "ship", "send that", "ok send this",
+                     "go ahead and dispatch the reply now"):
             self.assertEqual(self.send(owner(text)), "allow", text)
             self.assertEqual(self.send(owner([{"type": "text", "text": text}])), "allow", text)
         for text in ("send it please", "please send it", "send it to everyone", "sent", "looks good, send",
@@ -321,6 +326,17 @@ class SendGateRules(Case):
         with mock.patch.object(send_gate, "ORDER") as pattern:
             send_gate.is_order("send" + " " * 5000)
             pattern.fullmatch.assert_not_called()
+
+    def test_program_prompt(self):
+        """A message whose promptSource is present and is not typed, such as sdk for a prompt a program passed in, is not an order."""
+        self.assertEqual(self.send(owner("draft it"), dict(owner("send it"), promptSource="typed")), "allow")
+        sdk = dict(owner("send it"), promptSource="sdk", entrypoint="sdk-cli")   # what claude -p "send it" writes
+        self.assertEqual(self.send(owner("draft it"), sdk), "deny")
+        self.assertIsNone(send_gate.owner_said(sdk))
+        for value in ("sdk", "system", "queued", "Typed", "", None, 7, ["typed"]):
+            entry = dict(owner("send it"), promptSource=value)
+            self.assertEqual(self.send(owner("draft it"), entry), "deny", value)
+            self.assertIsNone(send_gate.owner_said(entry), value)
 
     def test_agent_words(self):
         """Words written by the agent never count as the owner's order."""
@@ -601,11 +617,13 @@ class DataWallRules(WallCase):
                            {"file_path": ""}, {"file_path": p + "\x00x"}, {"file_path": p, "offset": -1},
                            {"file_path": p, "offset": True}, {"file_path": p, "offset": "1"},
                            {"file_path": p, "offset": 1.5}, {"file_path": p, "pages": ""}, {"path": p},
-                           {"file_path": " " + p}, {"file_path": p + "/../notes.md"}):
+                           {"file_path": " " + p}, {"file_path": p + "/../notes.md"},
+                           {"file_path": p, "allow_large": True}):
             bad.append(as_bytes(dict(good, tool_input=tool_input)))
         for tool, tool_input in (("Edit", {"file_path": p, "old_string": "a", "new_string": "b", "replace_all": 1}),
                                  ("Edit", {"file_path": p, "old_string": "a"}),
                                  ("Grep", {"pattern": "x", "-i": "yes"}), ("Grep", {"pattern": ""}),
+                                 ("Grep", {"pattern": "x", "-o": True}), ("Glob", {"pattern": "**/*.{ts,tsx}"}),
                                  ("Glob", {"pattern": "*", "path": 7}), ("NotebookEdit", {"new_source": "x"})):
             bad.append(as_bytes(self.event(tool, tool_input)))
         bad.append(as_bytes(good).replace(b"Read", b"Re\xffad"))
@@ -672,9 +690,12 @@ class FixHasTestRules(GitRepo):
             self.assertIsNone(fix_verdict(title, [title], code), title)
 
     def test_revert(self):
-        """A line in the form git writes for a revert, Revert "...", is not a fix."""
+        """A line that is exactly in the form git writes for a revert, Revert "...", is not a fix."""
         code = [("M", "app/total.py")]
         self.assertIsNone(fix_verdict('Revert "fix: total"', ['Revert "fix: total"', "This reverts commit abc."], code))
+        for line in ('Revert "a" and fix the login crash', 'Revert "a"; fix the crash', 'Revert "fix: a'):
+            self.assertIsNotNone(fix_verdict(line, [], code), line)
+            self.assertIsNotNone(fix_verdict("feat: x", [line], code), line)
         for title in ("Revert bad merge and fix the crash", "revert and fix x", "  revert fix x", 'revert "fix: x"'):
             self.assertIsNotNone(fix_verdict(title, [], code), title)
         self.assertIsNotNone(fix_verdict('Revert "fix: a"', ["fix: b"], code))
@@ -861,6 +882,20 @@ class OpenItemsRules(LedgerCase):
             open_items.open_item("Prepare the weekly report")
             self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
             self.assertEqual(os.stat(open_items.ledger_path()).st_mode & 0o777, 0o600)
+        top = os.path.join(self.tmp(), "x")
+        with mock.patch.dict(os.environ, {"OPEN_ITEMS_DIR": os.path.join(top, "y", "z")}):
+            open_items.open_item("Prepare the weekly report")
+        for folder in (top, os.path.join(top, "y"), os.path.join(top, "y", "z")):
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700, folder)
+        top = os.path.join(self.tmp(), "strict")
+        old_mask = os.umask(0o277)   # a umask that takes write from the owner: each folder must still be 0700
+        try:
+            with mock.patch.dict(os.environ, {"OPEN_ITEMS_DIR": os.path.join(top, "y")}):
+                open_items.open_item("Prepare the weekly report")
+        finally:
+            os.umask(old_mask)
+        for folder in (top, os.path.join(top, "y")):
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700, folder)
         folder = os.path.join(self.tmp(), "created-private")
         with mock.patch.dict(os.environ, {"OPEN_ITEMS_DIR": folder}), mock.patch.object(open_items.os, "chmod"):
             open_items.open_item("Prepare the weekly report")   # private from the moment it is created
@@ -890,6 +925,32 @@ class OpenItemsRules(LedgerCase):
         self.assertNotIn("b" * 51, text)
         self.assertEqual(text.splitlines()[-1][-len("] short item"):], "] short item")
         self.assertEqual(text.count("(cut:"), 1)
+
+    def test_item_written_whole(self):
+        """An item is written whole to the ledger, however long."""
+        text = "Request " + "x" * 8805
+        iid = open_items.open_item(text)
+        self.assertEqual(open_items.read_state()[0][iid]["text"], text)
+        self.assertIn(f"(cut: {len(text) - open_items.ITEM_CHARS} more characters)",
+                      open_items.render(*open_items.read_state()))
+        ledger_hook("hook-prompt", as_bytes({"prompt": "Another " + "y" * 9000}))
+        self.assertIn("Another " + "y" * 9000, [e["text"] for e in open_items.read_state()[0].values()])
+
+    def test_ledger_not_found(self):
+        """A ledger folder that cannot be used, such as an empty OPEN_ITEMS_DIR, gives a visible warning, never an empty list."""
+        open_items.open_item("still open")
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp())
+        with mock.patch.dict(os.environ, {"OPEN_ITEMS_DIR": ""}):
+            for command, data in (("hook-compact", b"{}"), ("hook-prompt", as_bytes({"prompt": "Do it"}))):
+                code, out = ledger_hook(command, data)
+                self.assertFalse(code, command)
+                self.assertIn("open-items ledger failed", out.get("systemMessage", ""), command)
+                self.assertNotIn("OPEN ITEMS (0)", json.dumps(out), command)
+            with self.assertRaises(ValueError):
+                open_items.read_state()
+        self.assertEqual(os.listdir("."), [])
 
     def test_bad_hook_input(self):
         """A hook input that is not a UTF-8 JSON object with a non-empty text prompt gives a visible warning."""
@@ -983,8 +1044,9 @@ class ReadmePromises(WallCase):
                 self.assertIn(b'"deny"', result.stdout, (script, data))
 
     def test_fix_check_promise(self):
-        """The CI check refuses a fix that adds or changes no test file, and this repository runs it on its own pull requests."""
+        """The CI check refuses a fix that adds or changes no test file, unless it changes only plain .md files, and this repository runs it on its own pull requests."""
         self.assertIsNotNone(fix_verdict("fix: total", [], [("M", "app/total.py")]))
+        self.assertIsNone(fix_verdict("fix: typo", [], [("M", "README.md")]))
         self.assertIsNone(fix_verdict("fix: total", [], [("M", "app/total.py"), ("M", "tests/test_t.py")]))
         steps = Workflow.steps()
         self.assertTrue(any("examples/ci/fix_has_test.py" in s.get("run", "") for s in steps))
@@ -1106,11 +1168,39 @@ class Settings(unittest.TestCase):
                 self.assertTrue(matcher.fullmatch(tool), tool)
                 self.assertTrue(send_gate.SEND_TOOL.fullmatch(tool), tool)
 
+    def ledger_commands(self):
+        return {h["command"].rsplit(" ", 1)[-1]: h["command"] for event in ("UserPromptSubmit", "SessionStart")
+                for e in self.hooks[event] for h in e["hooks"]}
+
     def test_ledger_is_wired(self):
-        commands = {h["command"] for event in ("UserPromptSubmit", "SessionStart") for e in self.hooks[event]
-                    for h in e["hooks"]}
-        self.assertIn("python3 examples/open_items/open_items.py hook-prompt", commands)
-        self.assertIn("python3 examples/open_items/open_items.py hook-compact", commands)
+        self.assertEqual(set(self.ledger_commands()), {"hook-prompt", "hook-compact"})
+
+    def test_every_command_starts_from_the_project_folder(self):
+        for event in self.hooks.values():
+            for entry in event:
+                for hook in entry["hooks"]:
+                    self.assertRegex(hook["command"], r'python3 "\$CLAUDE_PROJECT_DIR"/examples/', hook["command"])
+        for command in self.ledger_commands().values():
+            self.assertTrue(command.startswith('OPEN_ITEMS_DIR="$CLAUDE_PROJECT_DIR/.open_items" '), command)
+
+    def test_ledger_hooks_work_from_a_subfolder(self):
+        project = tempfile.TemporaryDirectory()
+        self.addCleanup(project.cleanup)
+        os.symlink(os.path.join(ROOT, "examples"), os.path.join(project.name, "examples"))
+        sub = os.path.join(project.name, "deep", "sub")
+        os.makedirs(sub)
+        env = {k: v for k, v in os.environ.items() if k != "OPEN_ITEMS_DIR"}
+        env["CLAUDE_PROJECT_DIR"] = project.name
+        commands = self.ledger_commands()
+        r = subprocess.run(["/bin/sh", "-c", commands["hook-prompt"]], cwd=sub, env=env, capture_output=True,
+                           input=as_bytes({"prompt": "Prepare the weekly report"}), timeout=60)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+        r = subprocess.run(["/bin/sh", "-c", commands["hook-compact"]], cwd=sub, env=env, capture_output=True,
+                           input=b"{}", timeout=60)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("OPEN ITEMS (1)", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertTrue(os.path.isfile(os.path.join(project.name, ".open_items", "open_items.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(sub, ".open_items")))
 
 
 class Workflow(unittest.TestCase):

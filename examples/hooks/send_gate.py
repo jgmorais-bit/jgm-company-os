@@ -4,7 +4,8 @@
 Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example written for this page; it is not the production code.
 
-Closed input format. Anything else is denied, whatever the tool:
+Closed input format. A hook input outside it is denied, whatever the tool. The transcript is read only for a send
+tool: any other tool passes even when the transcript is missing or damaged.
 - hook input on stdin: at most MAX_EVENT_BYTES of UTF-8 JSON; one object with "hook_event_name" equal to
   "PreToolUse", a "tool_name" made of letters, digits, "_", "-" or "." and a non-empty absolute "transcript_path".
   Other keys are not read. A duplicate key, NaN or Infinity is not accepted as JSON here.
@@ -14,7 +15,9 @@ read_event checks the hook input before anything else runs; read_transcript chec
 
 The gate skips only the entries it knows carry no new word from the owner: the agent's speech (type assistant, role
 assistant), tool results, and the records in PROGRAM_RECORDS. The first entry it does not skip, reading from the end,
-decides. Real transcripts hold more kinds of entries than this list, so the gate denies more often than it needs to.
+decides. In the real sessions we measured, the program wrote such an entry after every owner message, so as
+published this gate refuses practically every send, even right after the order. It shows the decision; it is not
+ready to use.
 
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
 - A tool named exactly one of SEND_NAMES, alone or after a server prefix ending in __, needs the owner's order; any other name passes, even sendMessage or send-email.
@@ -22,9 +25,10 @@ Rules (each sentence is the docstring of a test in tests/test_examples.py):
 - An owner message is an entry with type user and role user, without isMeta, isSidechain or isCompactSummary, and with no origin or a human one.
 - An entry whose content is only tool results is not a message from the owner.
 - Any other entry, such as a message the owner typed during the turn, decides the call and is not an order.
-- An order is the whole message: send, send it, go ahead and send, ship it, optionally with now, in plain ASCII letters.
+- An order is the whole message: send, ship or dispatch, optionally after ok or go ahead and, optionally followed by it, this, that, the email, the message or the reply, then now, in plain ASCII letters.
 - A question, a condition, a negation or a later time is not an order.
 - A message longer than MAX_ORDER_CHARS is not an order, and the order pattern only reads text within that limit.
+- A message whose promptSource is present and is not typed, such as sdk for a prompt a program passed in, is not an order.
 - Words written by the agent never count as the owner's order.
 - One order allows every send until the owner's next message.
 - A last owner message that is an image, an empty list, a block without a type, or anything but text is not an order.
@@ -54,12 +58,14 @@ ORDER = re.compile(
     re.I | re.ASCII,   # ASCII: a look-alike letter from another alphabet is not the word
 )
 
-REFUSAL = ("Blocked by the send gate: this sends something in the owner's name. Show him the final text and wait "
-           "until his latest message is just 'send'.")
+REFUSAL = ("Blocked by the send gate: this sends something in the owner's name, and the latest entry of the "
+           "conversation is not his explicit order to send. Show him the final text and ask for his order. In this "
+           "example, a record the program writes after the order also refuses, so it is not ready to use.")
 
 PROGRAM_RECORDS = ("file-history-snapshot",)   # entry types the program writes with no one's words in them
 OWNER_MARKS = ("isMeta", "isSidechain", "isCompactSummary")   # absent or false on a message the owner typed
 HUMAN_ORIGIN = {"kind": "human"}
+TYPED = "typed"   # the only promptSource accepted when the key is there; sdk is a prompt a program passed in
 
 
 def _strict_object(pairs):
@@ -133,6 +139,8 @@ def owner_said(entry):
     if any(entry.get(mark, False) is not False for mark in OWNER_MARKS):
         return None
     if "origin" in entry and entry["origin"] != HUMAN_ORIGIN:
+        return None
+    if "promptSource" in entry and entry["promptSource"] != TYPED:
         return None
     content = message.get("content")
     if isinstance(content, str):

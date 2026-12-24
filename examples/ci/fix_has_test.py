@@ -14,7 +14,7 @@ are compared with every file the base and the version it started from ever had.
 
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
 - A change is a fix when its title or a commit message line has the word fix, fixes, fixed, fixing, bugfix or hotfix, in any case.
-- A line in the form git writes for a revert, Revert "...", is not a fix.
+- A line that is exactly in the form git writes for a revert, Revert "...", is not a fix.
 - A fix must add or change a test file: a file under tests/, test/ or __tests__/, or named test_*, *_test.*, *.test.* or *.spec.*.
 - A test file counts only when its content is in no file of the base or of its history: a deleted, renamed or copied test, a test brought back from an older version, or a test whose permission alone changed, does not count.
 - Only the commits of the change count: the change is read from the version it started from.
@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 RE_FIX = re.compile(r"\b(?:bug|hot)?fix(?:es|ed|ing)?\b", re.I)
-RE_REVERT = re.compile(r'^\s*Revert "')   # the form git writes: Revert "subject"
+RE_REVERT = re.compile(r'Revert ".*"')   # the whole line, in the form git writes: Revert "subject"
 RE_TEST = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.test\.[^/]+$|_test\.[^/]+$|\.spec\.[^/]+$", re.I)
 RE_HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # a document that steers an agent, or is a rule, counts as behaviour, not as "just docs"
@@ -41,8 +41,8 @@ class Usage(Exception):
 
 
 def is_fix(title, messages=()):
-    """A title or commit message line that is a fix. A line in git's form Revert "..." is not."""
-    return any(not RE_REVERT.search(t) and RE_FIX.search(t) for t in [title, *messages] if t)
+    """A title or commit message line that is a fix. A line that is exactly git's form Revert "..." is not."""
+    return any(not RE_REVERT.fullmatch(t) and RE_FIX.search(t) for t in [title, *messages] if t)
 
 
 def is_test_file(path):

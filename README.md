@@ -26,7 +26,7 @@ agents do the work, and the risky actions wait for the owner's explicit word.
 | **Four gates** | The owner decides only four things: text sent to a third party in his name, spending above a cap, deleting third-party data, and anything irreversible. Agents do everything else and log each decision for a weekly review. |
 | **Data walls** | Each company keeps its content in its own repository and account, and a session works inside one company's folder. Only the *method* is shared between companies. |
 | **Open-items ledger** | Every request the owner makes, and every pending item an agent lists, is written to an append-only ledger outside git. It survives context compaction: after every compaction the full list comes back. An item closes only with checked proof (a commit, a file, a link, or the owner's quoted word). |
-| **Mandatory regression tests** | A pull request that says it is a fix and adds or changes no test file is refused by a CI check. This repository runs the teaching version of that check on its own pull requests. |
+| **Mandatory regression tests** | A pull request that says it is a fix and adds or changes no test file is refused by a CI check. This repository runs the teaching version of that check on its own pull requests; that version lets a change made only of plain .md files through. |
 | **Single clock** | Schedules, watchers and follow-ups run on one machine clock (cron / launchd / cloud schedules), generated from one place. Agents never keep their own timers, so nothing fires twice and nothing is forgotten when a session ends. |
 
 ## Architecture
@@ -87,8 +87,8 @@ Client names, client data and the internal setup of the locks are not part of th
 
 | Path | What it shows |
 |---|---|
-| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook for send tools: the owner's order to send must be his last message. |
-| [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook for the file tools (Read, Edit, Write, NotebookEdit, Grep, Glob): one company's session, one company's folder. |
+| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook for send tools: the owner's order to send must be his last message. A demonstration of the decision, not ready to use (see below). |
+| [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook for the file tools (Read, Edit, Write, NotebookEdit, Grep, Glob): each call may touch only the folder of the company its working directory is in. |
 | [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | A teaching version of the CI check that asks a fix for a regression test. Standard library only. |
 | [`examples/open_items/open_items.py`](examples/open_items/open_items.py) | A simplified open-items ledger: append-only, closes only with proof, handed back after compaction. |
 | [`examples/agents/agent-template.md`](examples/agents/agent-template.md) | The template every company agent is written from. |
@@ -102,7 +102,7 @@ Run the tests with `python3 -m unittest discover -s tests` (Python 3.9 or later,
 - The send gate allows a send tool only when the latest entry it does not skip is the owner's explicit order to send.
 - The data wall allows only paths inside the session's own folder (or a declared shared folder); everything else is denied.
 - The send gate and the data wall deny any input outside their closed format, and any error while deciding.
-- The CI check refuses a fix that adds or changes no test file, and this repository runs it on its own pull requests.
+- The CI check refuses a fix that adds or changes no test file, unless it changes only plain .md files, and this repository runs it on its own pull requests.
 - The open-items ledger never blocks work: when it fails, it says so in a visible message.
 - Each example lists its rules at the top of its file, and every rule is the docstring of a test.
 
@@ -114,17 +114,28 @@ Run the tests with `python3 -m unittest discover -s tests` (Python 3.9 or later,
 - The data wall denies every folder that is not declared, temporary folders included, and every path written with
   .., a space at either end or another unusual form, even when it would lead somewhere allowed.
 - The data wall denies an empty text value, so it also denies writing an empty file or an edit that deletes text.
+- The data wall reads the working directory of each call, not the folder the session started in: a session that
+  moves into another company's folder (cd) belongs to that company from then on.
+- The data wall denies tool options it does not list, such as Grep's -o or Read's allow_large, and glob patterns
+  with braces, such as **/*.{ts,tsx}.
 - The data wall follows links in the working directory too: a session whose working directory is a link into a
   company's folder belongs to that company. A hard link inside an allowed folder counts as part of that folder.
 - The send gate gates only the exact tool names it lists; a send tool with another name, such as sendMessage or
   send-email, is not gated.
 - One order to send covers every send until the owner's next message.
-- The send gate knows only a few kinds of transcript entries. Any other entry after the order, including a message
-  typed while the agent works, makes it deny, so it denies more often than it needs to.
+- The send gate knows only a few kinds of transcript entries; any other entry after the order makes it deny. In the
+  real sessions we measured, the program wrote such an entry after every owner message, so as published this gate
+  refuses practically every send, even right after the order. It shows the decision; it is not ready to use.
+- The send gate reads the transcript only for a send tool: any other tool passes even when the transcript is missing
+  or damaged.
 - The send gate trusts the transcript path it is given; it cannot tell whether that file is the session's real
   conversation.
+- The fix check lets through a change made only of plain .md files, and does not read a line that is a git revert,
+  Revert "...", as a fix.
 - The fix check reads words, not intent: a fix described without the word passes, and any test file with new
   content counts, even one that tests nothing or one that only weakens a test.
+- The ledger keeps its file in ./.open_items by default, inside the repository, with the owner's words in it: add
+  it to .gitignore or set OPEN_ITEMS_DIR outside the repository.
 - The ledger checks that a proof exists, not that it proves anything: any existing file or any github.com link
   closes an item.
 - None of the examples resists someone who can change its files, its settings or its configuration.
