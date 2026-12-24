@@ -1,0 +1,83 @@
+"""The public text never carries internal numbers nor the list of what the locks block.
+
+Why: this repository is public. Counting agents, locks or the commands the locks refuse, or listing what the
+production locks cover, hands a reader the outline of where the locks are and where they are not.
+
+The patterns and samples are assembled from pieces on purpose, so this file itself does not contain the phrases it
+forbids and a plain text search of the whole repository stays clean.
+"""
+import json
+import os
+import re
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+WORDS = ["two", "three", "four", "five", "six", "seven", "e" + "ight", "nine", "ten", "eleven", "twelve",
+         "dozens?", "hundreds?", "thousands?", "dois", "tr[eê]s", "quatro", "cinco", "seis", "sete", "o" + "ito",
+         "nove", "dez", "dezenas", "centenas", "milhares"]
+NUMBER = r"(?:\d[\d,.]*|" + "|".join(WORDS) + ")"
+COUNTED = r"(?:company\s+|shared\s+|method\s+|safety\s+|hard[- ]den[i]ed\s+|denied\s+)*" \
+          r"(?:agents?|locks?|commands?|commits?|repositor(?:y|ies)|agentes?|travas?|comandos?|reposit[oó]rios?)"
+
+FORBIDDEN = {
+    "an internal count": re.compile(rf"\b{NUMBER}\s+{COUNTED}\b", re.I),
+    "agent counts in brackets": re.compile(r"\(\s*\d+\s*,\s*\d+\s*(?:,|and|e)\s*\d+\s*\)"),
+    "agent count in the diagram": re.compile(r"<br/>\s*\d+\s+agents", re.I),
+    "the denied-command list": re.compile(
+        r"push\s+--?f|reset\s+--hard|-delete\b|auth\s+token|\.s[s]h\b|\*\*/\.env|force\s+pushes|mass\s+deletes", re.I),
+    "what the production locks cover": re.compile(
+        r"production\s+(?:version|lock)\s+also\s+cover|same\s+rule\s+also\s+cover|browser\s+clicks"
+        r"|outbound\s+HTTP\s+writes?|publish\s+lock", re.I),
+}
+
+
+def public_files():
+    for base, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in (".git", "tests", "__pycache__")]
+        for name in files:
+            if name.endswith((".md", ".py", ".json", ".yml", ".yaml", ".txt")) or name == "LICENSE":
+                yield os.path.join(base, name)
+
+
+class PublicText(unittest.TestCase):
+    def test_no_internal_numbers_nor_lock_list(self):
+        hits = []
+        for path in public_files():
+            with open(path, encoding="utf-8") as f:
+                for n, line in enumerate(f, 1):
+                    for what, pattern in FORBIDDEN.items():
+                        m = pattern.search(line)
+                        if m:
+                            hits.append(f"{os.path.relpath(path, ROOT)}:{n}: {what}: {m.group(0)!r}")
+        self.assertEqual(hits, [], "\n" + "\n".join(hits))
+
+    def test_settings_example_wires_hooks_without_a_deny_list(self):
+        with open(os.path.join(ROOT, "examples", "settings.example.json"), encoding="utf-8") as f:
+            settings = json.load(f)
+        self.assertIn("hooks", settings)
+        self.assertNotIn("permissions", settings)
+
+    def test_the_patterns_catch_what_they_should(self):
+        count = FORBIDDEN["an internal count"]
+        for n in range(2, 20000, 7):
+            for noun in ("agents", "company agents", "safety locks", "hard-" + "denied " + "commands", "commits",
+                         "repositories", "travas", "agentes"):
+                line = f"{n:,} {noun}" if n > 999 else f"{n} {noun}"
+                self.assertIsNotNone(count.search(line), line)
+        self.assertIsNotNone(count.search("E" + "ight locks run before every tool call"))
+        self.assertIsNotNone(FORBIDDEN["agent count in the diagram"].search("Holding<br/>" + str(4 * 4) + " agents"))
+        self.assertIsNotNone(FORBIDDEN["agent counts in brackets"].search("(" + ", ".join(["1", "2"]) + " and 3)"))
+        deny = FORBIDDEN["the denied-command list"]
+        for line in ('"Bash(git push -' + '-force:*)"', "secrets, force" + " pushes, mass" + " deletes"):
+            self.assertIsNotNone(deny.search(line), line)
+        cover = FORBIDDEN["what the production locks cover"]
+        self.assertIsNotNone(cover.search("The production version also " + "covers calendar " + "invites"))
+        for fine in ("Each company has its own agents", "The owner decides only four things",
+                     "It runs three companies in production today", "Copyright (c) 2026 JGM Tech",
+                     "One repository per company"):
+            self.assertIsNone(count.search(fine), fine)
+
+
+if __name__ == "__main__":
+    unittest.main()
