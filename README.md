@@ -26,7 +26,7 @@ agents do the work, and the system makes the dangerous things impossible without
 | **Four gates** | The owner decides only four things: text sent to a third party in his name, spending above a cap, deleting third-party data, and anything irreversible. Agents do everything else and log each decision for a weekly review. |
 | **Data walls** | Content from one company never reaches another company. Only the *method* is shared between companies. |
 | **Open-items ledger** | Every request the owner makes, and every pending item an agent lists, is written to an append-only ledger outside git. It survives context compaction: after every compaction the full list comes back. An item closes only with checked proof (a commit, a file, a link, or the owner's quoted word). |
-| **Mandatory regression tests** | A fix cannot merge unless the same change adds or updates a test. Checked in CI, not left to memory. |
+| **Mandatory regression tests** | A change whose title or commit message says it is a fix, and that adds or changes no test file, is refused by a CI check. A change to plain documentation only is exempt. |
 | **Single clock** | Schedules, watchers and follow-ups run on one machine clock (cron / launchd / cloud schedules), generated from one place. Agents never keep their own timers, so nothing fires twice and nothing is forgotten when a session ends. |
 
 ## Architecture
@@ -87,7 +87,7 @@ Client names, client data and the internal setup of the locks are not part of th
 
 | Path | What it shows |
 |---|---|
-| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook that blocks any "send" tool unless the owner's last message is an explicit order to send. |
+| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook that refuses a tool on its list of send tools unless the owner's last message is an explicit order to send. A hook input or a conversation it cannot read is refused. |
 | [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook that stops a session of one company from reading or writing another company's folder. |
 | [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | A teaching version of a CI check that refuses a fix without a regression test. Standard library only. |
 | [`examples/open_items/open_items.py`](examples/open_items/open_items.py) | A simplified open-items ledger: append-only, closes only with proof, re-injected after compaction. |
@@ -102,8 +102,9 @@ Run the tests with `python3 -m unittest discover -s tests`.
 - **The gate is the owner's word, never the owner's hand.** After he says yes, the agents execute; he never pastes
   commands.
 - **Done means proof.** A live page, a passing test, a commit. Without it, an agent says it did not verify.
-- **Fail closed on danger, fail open on bookkeeping.** A lock that cannot decide blocks. A logger that fails never
-  blocks work, but it never fails silently either.
+- **A lock that cannot decide refuses.** The send gate and data wall examples refuse the call when they cannot read
+  the hook input, the conversation or their configuration. The open-items ledger never blocks work: when it fails, it
+  says so in a visible message.
 - **Method crosses companies, data never does.**
 
 ## License

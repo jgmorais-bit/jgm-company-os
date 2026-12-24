@@ -10,7 +10,8 @@ Rules:
   ("send", "send it", "go ahead and send", "ship it"). Anything after that word withdraws it.
 - Questions, conditions and future tense are not the word: "will you send it?", "send it tomorrow", "if it looks ok, send".
 - When in doubt, deny, and tell the agent what the owner has to say.
-- If the transcript cannot be opened or decoded, deny.
+- A hook input that is not a JSON object with a text tool name is denied, whatever the tool.
+- A transcript that cannot be opened, decoded or parsed, line by line, is denied.
 """
 import json
 import re
@@ -31,15 +32,20 @@ REFUSAL = ("Blocked by the send gate: this sends something in the owner's name. 
 
 
 def last_owner_message(transcript_path):
-    """Text of the last message typed by the owner (role user, not a tool result)."""
+    """Text of the last message typed by the owner (role user, not a tool result).
+
+    Raises ValueError on any line that is not a well-formed entry: a transcript it cannot fully read is never trusted."""
     last = None
     with open(transcript_path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                entry = json.loads(line)
-            except ValueError:
+        for number, line in enumerate(f, 1):
+            if not line.strip():
                 continue
-            msg = entry.get("message") or {}
+            entry = json.loads(line)  # ValueError on a malformed line
+            if not isinstance(entry, dict):
+                raise ValueError(f"line {number} is not an object")
+            msg = entry.get("message", {})
+            if not isinstance(msg, dict):
+                raise ValueError(f"line {number}: message is not an object")
             if entry.get("type") != "user" or msg.get("role") != "user":
                 continue
             content = msg.get("content")
@@ -49,6 +55,8 @@ def last_owner_message(transcript_path):
                 texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
                 if texts:
                     last = "\n".join(texts)
+            else:
+                raise ValueError(f"line {number}: content is neither text nor a list")
     return last
 
 
@@ -67,12 +75,22 @@ def decide(tool_name, transcript_path):
     return None if is_send_word(last) else REFUSAL
 
 
+def read_event(stream):
+    """The hook input as (tool_name, transcript_path). Raises ValueError when it is not what Claude Code sends."""
+    event = json.load(stream)
+    if not isinstance(event, dict):
+        raise ValueError("hook input is not an object")
+    tool_name, transcript_path = event.get("tool_name"), event.get("transcript_path", "")
+    if not isinstance(tool_name, str) or not tool_name or not isinstance(transcript_path, str):
+        raise ValueError("hook input has no usable tool name or transcript path")
+    return tool_name, transcript_path
+
+
 def main():
     try:
-        event = json.load(sys.stdin)
-    except ValueError:
-        event = {}
-    reason = decide(event.get("tool_name", ""), event.get("transcript_path", ""))
+        reason = decide(*read_event(sys.stdin))
+    except Exception as exc:  # in doubt, deny: a hook that crashes would let the call through
+        reason = REFUSAL + f" (the hook input could not be read: {exc.__class__.__name__})"
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

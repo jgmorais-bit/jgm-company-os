@@ -9,7 +9,8 @@ Configuration: a JSON file (path in DATA_WALL_CONFIG, default ./companies.json) 
 A session belongs to the company whose root contains its working directory. A session outside every company root
 (the "method" workspace) may read the method, but never a company folder.
 
-A config file that cannot be read or parsed denies the call.
+A config file that is missing, cannot be read or parsed, is empty, or does not map names to folders denies the call.
+A hook input that is not what Claude Code sends (an object with a text cwd and an object tool_input) denies the call.
 """
 import json
 import os
@@ -21,8 +22,14 @@ PATH_KEYS = ("file_path", "path", "notebook_path")
 
 
 def load_companies(config_path):
+    """company -> real root folder. Raises ValueError when the file is not a non-empty map of names to folders."""
     with open(config_path, encoding="utf-8") as f:
         raw = json.load(f)
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("config is not a non-empty object")
+    for name, root in raw.items():
+        if not name or not isinstance(root, str) or not root.strip():
+            raise ValueError("config maps a name to something that is not a folder")
     return {name: os.path.realpath(os.path.expanduser(root)) for name, root in raw.items()}
 
 
@@ -35,8 +42,15 @@ def company_of(path, companies):
 
 
 def paths_in(tool_input):
-    """Paths a tool call touches: explicit path fields, plus anything that looks like a path in a shell command."""
-    found = [tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str)]
+    """Paths a tool call touches: explicit path fields, plus anything that looks like a path in a shell command.
+
+    Raises ValueError when a path field or the command is present but is not text."""
+    if not isinstance(tool_input, dict):
+        raise ValueError("tool_input is not an object")
+    for key in (*PATH_KEYS, "command"):
+        if key in tool_input and not isinstance(tool_input[key], str):
+            raise ValueError(f"{key} is not text")
+    found = [tool_input[k] for k in PATH_KEYS if k in tool_input]
     command = tool_input.get("command")
     if isinstance(command, str):
         try:
@@ -49,8 +63,10 @@ def paths_in(tool_input):
 
 def decide(cwd, tool_input, companies):
     """Return None to allow, or the refusal reason."""
+    if not isinstance(cwd, str) or not cwd:
+        raise ValueError("cwd is not text")
     mine = company_of(cwd, companies)
-    for p in paths_in(tool_input or {}):
+    for p in paths_in(tool_input):
         target = company_of(p if os.path.isabs(os.path.expanduser(p)) else os.path.join(cwd, p), companies)
         if target is not None and target != mine:
             where = f"company '{mine}'" if mine else "the shared method workspace"
@@ -62,9 +78,11 @@ def decide(cwd, tool_input, companies):
 def main():
     try:
         event = json.load(sys.stdin)
+        if not isinstance(event, dict):
+            raise ValueError("hook input is not an object")
         companies = load_companies(os.environ.get("DATA_WALL_CONFIG", "companies.json"))
-        reason = decide(event.get("cwd") or os.getcwd(), event.get("tool_input") or {}, companies)
-    except (OSError, ValueError) as exc:
+        reason = decide(event.get("cwd", os.getcwd()), event.get("tool_input", {}), companies)
+    except Exception as exc:  # in doubt, deny: a hook that crashes would let the call through
         reason = f"Blocked by the data wall: could not decide ({exc.__class__.__name__}); call denied."
     if reason:
         print(json.dumps({"hookSpecificOutput": {
