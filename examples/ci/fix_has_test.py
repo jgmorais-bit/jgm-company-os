@@ -1,37 +1,46 @@
 #!/usr/bin/env python3
 """A fix only merges with a regression test.
 
+Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example; it is not the production code.
 
-If the pull request title or any commit message says it is a fix, the diff must add or change a test file. Single file,
-standard library only: it works in any repository by copying just this file and calling it from CI on pull_request.
+Usage: python3 fix_has_test.py BASE HEAD --title "pull request title"
+  BASE and HEAD are git commits, never read as options; the title must not be empty. Any other form of the
+  arguments ends with exit 2.
+Exit 0 when fine; exit 1 with "fix without a regression test"; exit 2 when the arguments or git cannot be read.
 
-Usage: python3 fix_has_test.py [BASE] [HEAD] [--title "pull request title"]
-  BASE and HEAD are git commits (default: origin/main and HEAD); the title comes from --title or the PR_TITLE variable.
-Exit 0 when fine; exit 1 with "fix without a regression test"; exit 2 if git could not be read (never passes silently).
+Rules (each sentence is the docstring of a test in tests/test_examples.py):
+- A change is a fix when its title or a commit message line has the word fix, fixes, fixed, fixing, bugfix or hotfix, in any case.
+- A line that starts with Revert is not a fix.
+- A fix must add or change a test file: a file under tests/, test/ or __tests__/, or named test_*, *_test.*, *.test.* or *.spec.*.
+- A deleted test, or a test renamed or copied without a change, does not count.
+- A change made only of added or changed plain .md files is exempt, unless one sits in a folder that steers an agent or starts with a dot.
+- Bad arguments or a git error end with exit 2, never with a pass.
 """
-import os
 import re
 import subprocess
 import sys
 
-# starts with fix/bugfix/hotfix (with or without "type:" or "type(scope):" in front), or says "fixes"/"fixed";
-# "fixture" and "prefix" do not match
-RE_FIX = re.compile(r"^\s*(?:\w+(?:\([^)]*\))?:\s*)?(?:hot|bug)?fix\b|\bfix(?:es|ed)\b", re.I)
+RE_FIX = re.compile(r"\b(?:bug|hot)?fix(?:es|ed|ing)?\b", re.I)
 RE_REVERT = re.compile(r"^\s*revert\b", re.I)
 RE_TEST = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.test\.[^/]+$|_test\.[^/]+$|\.spec\.[^/]+$", re.I)
 # a document that steers an agent, or is a rule, counts as behaviour, not as "just docs"
 AGENT_FOLDERS = {"agents", "skills", "commands", "hooks", "rules", "prompts"}
 AGENT_NAMES = ("claude", "skill", "agents", "rules_", "policy_")
+UNCHANGED_COPY = ("R100", "C100")   # renamed or copied with no change in the content
+
+
+class Usage(Exception):
+    pass
 
 
 def is_fix(title, messages=()):
-    """A title or commit message that is a fix. A line starting with "Revert" is not."""
-    return any(t and not RE_REVERT.search(str(t)) and RE_FIX.search(str(t)) for t in [title, *messages])
+    """A title or commit message line that is a fix. A line starting with "Revert" is not."""
+    return any(not RE_REVERT.search(t) and RE_FIX.search(t) for t in [title, *messages] if t)
 
 
 def is_test_file(path):
-    return bool(RE_TEST.search(str(path or "")))
+    return bool(RE_TEST.search(path))
 
 
 def only_plain_docs(files):
@@ -39,8 +48,8 @@ def only_plain_docs(files):
     if not files:
         return False
     for status, path in files:
-        parts = str(path).lower().split("/")
-        if status not in ("A", "M") or not str(path).lower().endswith(".md") or ".." in parts:
+        parts = path.lower().split("/")
+        if status not in ("A", "M") or not path.lower().endswith(".md"):
             return False
         if any(p in AGENT_FOLDERS or p.startswith(".") for p in parts[:-1]) or parts[-1].startswith(AGENT_NAMES):
             return False
@@ -48,8 +57,9 @@ def only_plain_docs(files):
 
 
 def counts_as_test(files):
-    """A deleted test does not count: only added (A), modified (M) or renamed/copied to the new name (R, C)."""
-    return any(status[:1] in ("A", "M", "R", "C") and is_test_file(path) for status, path in files)
+    """Added (A), modified (M), or renamed or copied with a change (R or C under 100) test files count."""
+    return any(status[:1] in "AMRC" and status not in UNCHANGED_COPY and is_test_file(path)
+               for status, path in files)
 
 
 def verdict(title, messages, files):
@@ -61,33 +71,45 @@ def verdict(title, messages, files):
     return "fix without a regression test"
 
 
-def _git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True)
+def parse_args(argv):
+    """(base, head, title). Raises Usage unless argv is exactly BASE HEAD --title TITLE."""
+    if len(argv) != 4 or argv[2] != "--title" or not all(argv):
+        raise Usage("usage: fix_has_test.py BASE HEAD --title TITLE")
+    return argv[0], argv[1], argv[3]
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True)
     if r.returncode:
-        print(f"error: git {' '.join(args[:2])} failed: {r.stderr.strip()[:200]}", file=sys.stderr)
-        sys.exit(2)
-    return r.stdout
+        raise RuntimeError(f"git {' '.join(args[:2])} failed")
+    return r.stdout.decode("utf-8")
+
+
+def changed_files(raw):
+    """(status, path) from `git diff --name-status -z`; a rename or copy keeps its new name."""
+    fields = raw.split("\x00")
+    if fields and fields[-1] == "":
+        fields.pop()
+    files, i = [], 0
+    while i < len(fields):
+        status = fields[i]
+        width = 2 if status[:1] in ("R", "C") else 1
+        if not status or i + width >= len(fields):
+            raise RuntimeError("unexpected git diff output")
+        files.append((status, fields[i + width]))
+        i += 1 + width
+    return files
 
 
 def main(argv):
-    title = os.environ.get("PR_TITLE", "")
-    positional = []
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--title" and i + 1 < len(argv):
-            title = argv[i + 1]
-            i += 2
-        else:
-            positional.append(argv[i])
-            i += 1
-    base, head = (positional + ["origin/main", "HEAD"][len(positional):])[:2]
-    messages = [line for block in _git("log", "--format=%s%n%b%x00", f"{base}..{head}").split("\x00")
-                for line in block.splitlines() if line.strip()]
-    files = []
-    for line in _git("diff", "--name-status", "-M", "--no-color", f"{base}...{head}").splitlines():
-        fields = line.split("\t")
-        if len(fields) >= 2:
-            files.append((fields[0], fields[-1]))   # renamed: the new name (last field) counts
+    try:
+        base, head, title = parse_args(argv)
+        messages = [line for line in git("log", "--format=%B%x00", "--end-of-options", f"{base}..{head}").replace("\x00", "\n").splitlines()
+                    if line.strip()]
+        files = changed_files(git("diff", "--name-status", "-z", "-M", "--no-color", "--end-of-options", f"{base}...{head}"))
+    except Exception as exc:   # never passes silently
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     reason = verdict(title, messages, files)
     if reason:
         print("refused: " + reason)

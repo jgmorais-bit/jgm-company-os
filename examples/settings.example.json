@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       { "matcher": ".*", "hooks": [{ "type": "command", "command": "python3 examples/hooks/send_gate.py" }] },
-      { "matcher": "Read|Edit|Write|Bash", "hooks": [{ "type": "command", "command": "python3 examples/hooks/data_wall.py" }] }
+      { "matcher": "Read|Edit|Write|NotebookEdit|Grep|Glob", "hooks": [{ "type": "command", "command": "python3 examples/hooks/data_wall.py /absolute/path/to/companies.json" }] }
     ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "python3 examples/open_items/open_items.py hook-prompt" }] }

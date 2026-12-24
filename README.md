@@ -22,11 +22,11 @@ agents do the work, and the system makes the dangerous things impossible without
 | Piece | What it does |
 |---|---|
 | **Agent teams per company** | Each company has its own agents (sales, marketing, finance, legal, operations, customer success, data and dashboards, research and more). An agent is written into its company's repository, so it only exists where that company's data lives. |
-| **Safety locks (hooks)** | Locks run before every tool call. Nothing leaves in the owner's name without his explicit "send" as his latest message. |
+| **Safety locks (hooks)** | Locks run before tool calls. Sending in the owner's name waits for his explicit "send" as his latest message. |
 | **Four gates** | The owner decides only four things: text sent to a third party in his name, spending above a cap, deleting third-party data, and anything irreversible. Agents do everything else and log each decision for a weekly review. |
-| **Data walls** | Content from one company never reaches another company. Only the *method* is shared between companies. |
+| **Data walls** | Each company keeps its content in its own repository and account, and a session works inside one company's folder. Only the *method* is shared between companies. |
 | **Open-items ledger** | Every request the owner makes, and every pending item an agent lists, is written to an append-only ledger outside git. It survives context compaction: after every compaction the full list comes back. An item closes only with checked proof (a commit, a file, a link, or the owner's quoted word). |
-| **Mandatory regression tests** | A fix cannot merge unless the same change adds or updates a test. Enforced in CI in every repository, not by memory. |
+| **Mandatory regression tests** | A pull request that says it is a fix and adds or changes no test file is refused by a CI check. This repository runs the teaching version of that check on its own pull requests. |
 | **Single clock** | Schedules, watchers and follow-ups run on one machine clock (cron / launchd / cloud schedules), generated from one place. Agents never keep their own timers, so nothing fires twice and nothing is forgotten when a session ends. |
 
 ## Architecture
@@ -58,7 +58,7 @@ flowchart TB
   end
 
   clock["Single clock<br/>cron, launchd, cloud schedules"]
-  ci["CI on every repo<br/>fix needs a regression test"]
+  ci["CI<br/>fix needs a regression test"]
 
   owner -- "requests, 'send', 'yes'" --> main
   main --> locks
@@ -87,23 +87,42 @@ Client names, client data and the internal setup of the locks are not part of th
 
 | Path | What it shows |
 |---|---|
-| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook that blocks any "send" tool unless the owner's last message is an explicit order to send. |
-| [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook that stops a session of one company from reading or writing another company's folder. |
-| [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | The CI check that refuses a fix without a regression test. Standard library only; copy one file into any repo. |
-| [`examples/open_items/open_items.py`](examples/open_items/open_items.py) | A simplified open-items ledger: append-only, closes only with proof, re-injected after compaction. |
+| [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook for send tools: the owner's order to send must be his last message. |
+| [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook for the file tools (Read, Edit, Write, NotebookEdit, Grep, Glob): one company's session, one company's folder. |
+| [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | A teaching version of the CI check that asks a fix for a regression test. Standard library only. |
+| [`examples/open_items/open_items.py`](examples/open_items/open_items.py) | A simplified open-items ledger: append-only, closes only with proof, handed back after compaction. |
 | [`examples/agents/agent-template.md`](examples/agents/agent-template.md) | The template every company agent is written from. |
 | [`examples/settings.example.json`](examples/settings.example.json) | How the hooks are wired into Claude Code. |
 | [`tests/`](tests/) | Tests for the examples (yes, the showcase follows its own rule). |
 
-Run the tests with `python3 -m unittest discover -s tests`.
+Run the tests with `python3 -m unittest discover -s tests` (Python 3.9 or later, standard library only).
+
+## What these examples do
+
+- The send gate denies a send tool unless the owner's last message is an explicit order to send.
+- The data wall denies a file tool call that touches another company's folder.
+- The send gate and the data wall deny any input outside their closed format, and any error while deciding.
+- The CI check refuses a fix that adds or changes no test file, and this repository runs it on its own pull requests.
+- The open-items ledger never blocks work: when it fails, it says so in a visible message.
+- Each example lists its rules at the top of its file, and every rule is the docstring of a test.
+
+## What these examples do not do
+
+- The data wall does not read shell commands. A command has many ways to reach a file; walling those off needs the
+  operating system's own permissions, such as a separate user account for each company.
+- The data wall checks the folder a search starts from. Links inside that folder that lead elsewhere are not followed.
+- The data wall denies an empty text value, so it also denies writing an empty file or an edit that deletes text.
+- The send gate trusts the transcript path it is given; it cannot tell whether that file is the session's real
+  conversation.
+- The fix check reads words, not intent: a fix described without the word passes, and any changed test file counts.
+- None of the examples resists someone who can change its files, its settings or its configuration.
 
 ## Design rules we hold ourselves to
 
 - **The gate is the owner's word, never the owner's hand.** After he says yes, the agents execute; he never pastes
   commands.
 - **Done means proof.** A live page, a passing test, a commit. Without it, an agent says it did not verify.
-- **Fail closed on danger, fail open on bookkeeping.** A lock that cannot decide blocks. A logger that fails never
-  blocks work, but it never fails silently either.
+- **A lock that cannot decide refuses.** Bookkeeping that fails never blocks work, and says so.
 - **Method crosses companies, data never does.**
 
 ## License
