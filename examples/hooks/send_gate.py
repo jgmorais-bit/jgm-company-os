@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Send gate: nothing leaves in the owner's name without his explicit "send" (Claude Code PreToolUse hook).
 
-Simplified from the production lock; this one shows the core idea.
+A teaching example written for this page; it is not the production code.
 
 Rules:
 - A tool call counts as "sending" when its name matches SEND_TOOLS.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open-items ledger: nothing the owner asked for disappears when the conversation is compacted.
 
-Simplified from the production hook. Long agent sessions get compacted (summarised) to fit the context window, and a
+A teaching example written for this page; it is not the production code. Long agent sessions get compacted (summarised) to fit the context window, and a
 summary drops details: a request made two hours ago can silently vanish. The ledger keeps every request outside the
 conversation and hands the full list back after each compaction.
 

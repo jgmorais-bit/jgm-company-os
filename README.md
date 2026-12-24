@@ -9,7 +9,8 @@ Anthropic's Claude (Claude Code, hooks, subagents and skills).
 
 > **This is a showcase, not open source.** The code in this repository is published so people can see how the system
 > works. All rights are reserved (see [LICENSE](LICENSE)). The production system lives in private repositories; what you
-> see here are small, generic examples rewritten from it, with no customer data of any kind.
+> see here are small, generic teaching examples written for this page, not the production code, with no customer data
+> of any kind.
 
 ---
 
@@ -23,7 +24,7 @@ agents do the work, and the system makes the dangerous things impossible without
 | **Agent teams per company** | Each company has its own agents (sales, marketing, finance, legal, operations, customer success, data and dashboards, research and more). An agent is written into its company's repository, so it only exists where that company's data lives. |
 | **Safety locks (hooks)** | Locks run before every tool call. Nothing leaves in the owner's name without his explicit "send" as his latest message. |
 | **Four gates** | The owner decides only four things: text sent to a third party in his name, spending above a cap, deleting third-party data, and anything irreversible. Agents do everything else and log each decision for a weekly review. |
-| **Data walls** | Content from one company never reaches another company's repository, accounts, connectors or published pages. Only the *method* is shared between companies. |
+| **Data walls** | Content from one company never reaches another company. Only the *method* is shared between companies. |
 | **Open-items ledger** | Every request the owner makes, and every pending item an agent lists, is written to an append-only ledger outside git. It survives context compaction: after every compaction the full list comes back. An item closes only with checked proof (a commit, a file, a link, or the owner's quoted word). |
 | **Mandatory regression tests** | A fix cannot merge unless the same change adds or updates a test. Enforced in CI in every repository, not by memory. |
 | **Single clock** | Schedules, watchers and follow-ups run on one machine clock (cron / launchd / cloud schedules), generated from one place. Agents never keep their own timers, so nothing fires twice and nothing is forgotten when a session ends. |
@@ -125,5 +126,5 @@ sobrevive à compactação da conversa; teste de regressão obrigatório em todo
 é agendado.
 
 Este repositório é uma **vitrine, não código aberto**: todos os direitos reservados. Os exemplos são pequenos e
-genéricos, reescritos a partir do sistema de produção, sem nenhum dado de cliente. Contato pelo site
+genéricos, escritos para esta vitrine; não são o código de produção e não têm nenhum dado de cliente. Contato pelo site
 [jgmtech.com.br](https://jgmtech.com.br).
