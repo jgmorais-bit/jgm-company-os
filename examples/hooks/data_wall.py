@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Data wall: a session opened in one company's folder never touches another company's folder (PreToolUse hook).
 
-Simplified from the production lock. In production the same rule also covers connectors (mail, drive, CRM accounts),
-published pages and the account the session is logged into; this one shows the folder rule.
+A teaching example written for this page; it is not the production code.
 
 Configuration: a JSON file (path in DATA_WALL_CONFIG, default ./companies.json) mapping company -> root folder:
     {"holding": "~/work/holding", "client-a": "~/work/client-a", "client-b": "~/work/client-b"}
