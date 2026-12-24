@@ -23,6 +23,24 @@ def transcript(*owner_messages):
     return f.name
 
 
+class Notice(unittest.TestCase):
+    EXAMPLES = ("examples/hooks/send_gate.py", "examples/hooks/data_wall.py", "examples/ci/fix_has_test.py",
+                "examples/open_items/open_items.py")
+
+    def test_every_example_opens_with_the_incomplete_notice(self):
+        for path in self.EXAMPLES:
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                head = f.read(600)
+            self.assertIn("Incomplete on purpose. Do not rely on it to protect anything.", head, path)
+
+    def test_no_example_promises_to_fail_closed(self):
+        for path in self.EXAMPLES:
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                text = " ".join(f.read().split()).lower()
+            for promise in ("fail closed", "fails closed", "failing closed"):
+                self.assertNotIn(promise, text, path)
+
+
 class SendGate(unittest.TestCase):
     def test_non_send_tool_passes(self):
         self.assertIsNone(send_gate.decide("Read", "/nonexistent"))
@@ -35,8 +53,14 @@ class SendGate(unittest.TestCase):
         for text in ("will you send it?", "send it tomorrow", "if ok, send"):
             self.assertIsNotNone(send_gate.decide("mcp__mail__reply", transcript(text)), text)
 
-    def test_unreadable_transcript_fails_closed(self):
+    def test_missing_transcript_is_denied(self):
         self.assertIsNotNone(send_gate.decide("mcp__mail__send_message", "/nonexistent/transcript.jsonl"))
+
+    def test_undecodable_transcript_is_denied(self):
+        f = tempfile.NamedTemporaryFile("wb", suffix=".jsonl", delete=False)
+        f.write(b'{"type": "user", "message": {"role": "user", "content": "send it"}}\n\xff\xfe\x81\n')
+        f.close()
+        self.assertIsNotNone(send_gate.decide("mcp__mail__send_message", f.name))
 
 
 class DataWall(unittest.TestCase):

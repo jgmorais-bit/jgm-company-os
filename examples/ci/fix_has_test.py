@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A fix only merges with a regression test.
 
+Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example; it is not the production code.
 
 If the pull request title or any commit message says it is a fix, the diff must add or change a test file. Single file,
-standard library only: it works in any repository by copying just this file and calling it from CI on pull_request.
+standard library only, called from CI on pull_request.
 
 Usage: python3 fix_has_test.py [BASE] [HEAD] [--title "pull request title"]
   BASE and HEAD are git commits (default: origin/main and HEAD); the title comes from --title or the PR_TITLE variable.

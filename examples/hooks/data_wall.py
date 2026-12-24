@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Data wall: a session opened in one company's folder never touches another company's folder (PreToolUse hook).
 
+Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example written for this page; it is not the production code.
 
 Configuration: a JSON file (path in DATA_WALL_CONFIG, default ./companies.json) mapping company -> root folder:
@@ -8,7 +9,7 @@ Configuration: a JSON file (path in DATA_WALL_CONFIG, default ./companies.json) 
 A session belongs to the company whose root contains its working directory. A session outside every company root
 (the "method" workspace) may read the method, but never a company folder.
 
-Fails closed: unreadable config, or a path that cannot be resolved, denies the call.
+A config file that cannot be read or parsed denies the call.
 """
 import json
 import os
@@ -64,7 +65,7 @@ def main():
         companies = load_companies(os.environ.get("DATA_WALL_CONFIG", "companies.json"))
         reason = decide(event.get("cwd") or os.getcwd(), event.get("tool_input") or {}, companies)
     except (OSError, ValueError) as exc:
-        reason = f"Blocked by the data wall: could not decide ({exc.__class__.__name__}); failing closed."
+        reason = f"Blocked by the data wall: could not decide ({exc.__class__.__name__}); call denied."
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Send gate: nothing leaves in the owner's name without his explicit "send" (Claude Code PreToolUse hook).
 
+Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example written for this page; it is not the production code.
 
 Rules:
@@ -9,7 +10,7 @@ Rules:
   ("send", "send it", "go ahead and send", "ship it"). Anything after that word withdraws it.
 - Questions, conditions and future tense are not the word: "will you send it?", "send it tomorrow", "if it looks ok, send".
 - When in doubt, deny, and tell the agent what the owner has to say.
-- If the transcript cannot be read, deny (fail closed).
+- If the transcript cannot be opened or decoded, deny.
 """
 import json
 import re
@@ -61,7 +62,7 @@ def decide(tool_name, transcript_path):
         return None
     try:
         last = last_owner_message(transcript_path)
-    except OSError:
+    except (OSError, ValueError):
         return REFUSAL + " (the conversation could not be read)"
     return None if is_send_word(last) else REFUSAL
 

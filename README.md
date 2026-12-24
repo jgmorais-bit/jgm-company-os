@@ -26,7 +26,7 @@ agents do the work, and the system makes the dangerous things impossible without
 | **Four gates** | The owner decides only four things: text sent to a third party in his name, spending above a cap, deleting third-party data, and anything irreversible. Agents do everything else and log each decision for a weekly review. |
 | **Data walls** | Content from one company never reaches another company. Only the *method* is shared between companies. |
 | **Open-items ledger** | Every request the owner makes, and every pending item an agent lists, is written to an append-only ledger outside git. It survives context compaction: after every compaction the full list comes back. An item closes only with checked proof (a commit, a file, a link, or the owner's quoted word). |
-| **Mandatory regression tests** | A fix cannot merge unless the same change adds or updates a test. Enforced in CI in every repository, not by memory. |
+| **Mandatory regression tests** | A fix cannot merge unless the same change adds or updates a test. Checked in CI, not left to memory. |
 | **Single clock** | Schedules, watchers and follow-ups run on one machine clock (cron / launchd / cloud schedules), generated from one place. Agents never keep their own timers, so nothing fires twice and nothing is forgotten when a session ends. |
 
 ## Architecture
@@ -58,7 +58,7 @@ flowchart TB
   end
 
   clock["Single clock<br/>cron, launchd, cloud schedules"]
-  ci["CI on every repo<br/>fix needs a regression test"]
+  ci["CI<br/>fix needs a regression test"]
 
   owner -- "requests, 'send', 'yes'" --> main
   main --> locks
@@ -89,7 +89,7 @@ Client names, client data and the internal setup of the locks are not part of th
 |---|---|
 | [`examples/hooks/send_gate.py`](examples/hooks/send_gate.py) | A pre-tool hook that blocks any "send" tool unless the owner's last message is an explicit order to send. |
 | [`examples/hooks/data_wall.py`](examples/hooks/data_wall.py) | A pre-tool hook that stops a session of one company from reading or writing another company's folder. |
-| [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | The CI check that refuses a fix without a regression test. Standard library only; copy one file into any repo. |
+| [`examples/ci/fix_has_test.py`](examples/ci/fix_has_test.py) | A teaching version of a CI check that refuses a fix without a regression test. Standard library only. |
 | [`examples/open_items/open_items.py`](examples/open_items/open_items.py) | A simplified open-items ledger: append-only, closes only with proof, re-injected after compaction. |
 | [`examples/agents/agent-template.md`](examples/agents/agent-template.md) | The template every company agent is written from. |
 | [`examples/settings.example.json`](examples/settings.example.json) | How the hooks are wired into Claude Code. |
