@@ -12,6 +12,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.realpath(os.path.abspath(__file__))
 
 WORDS = ["two", "three", "four", "five", "six", "seven", "e" + "ight", "nine", "ten", "eleven", "twelve",
          "dozens?", "hundreds?", "thousands?", "dois", "tr[eê]s", "quatro", "cinco", "seis", "sete", "o" + "ito",
@@ -34,16 +35,25 @@ FORBIDDEN = {
 
 def public_files():
     for base, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if d not in (".git", "tests", "__pycache__")]
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
         for name in files:
+            path = os.path.join(base, name)
+            if os.path.realpath(path) == SELF:
+                continue  # only this file is skipped, because it has to hold the patterns
             if name.endswith((".md", ".py", ".json", ".yml", ".yaml", ".txt")) or name == "LICENSE":
-                yield os.path.join(base, name)
+                yield path
 
 
 class PublicText(unittest.TestCase):
     def test_no_internal_numbers_nor_lock_list(self):
         hits = []
-        for path in public_files():
+        files = list(public_files())
+        names = {os.path.relpath(p, ROOT) for p in files}
+        # Reading nothing must never pass: the main public files have to be among the ones read.
+        for must in ("README.md", "LICENSE", os.path.join("examples", "settings.example.json")):
+            self.assertIn(must, names, "the scan did not read " + must)
+        for path in files:
+            # A file that cannot be read or decoded raises here and fails the test; it is never skipped.
             with open(path, encoding="utf-8") as f:
                 for n, line in enumerate(f, 1):
                     for what, pattern in FORBIDDEN.items():
