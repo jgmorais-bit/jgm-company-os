@@ -81,7 +81,7 @@ The system runs three companies today:
 The company agents are written and being validated in daily work; we say "written", not "proven". The production
 system lives in private repositories.
 
-Client names, client data and the internal setup of the locks are never published here.
+Client names, client data and the internal setup of the locks are not part of this showcase.
 
 ## What is in this repository
 
@@ -126,5 +126,6 @@ sobrevive à compactação da conversa; teste de regressão obrigatório em todo
 é agendado.
 
 Este repositório é uma **vitrine, não código aberto**: todos os direitos reservados. Os exemplos são pequenos e
-genéricos, escritos para esta vitrine; não são o código de produção e não têm nenhum dado de cliente. Contato pelo site
+genéricos, escritos para esta vitrine; não são o código de produção e não têm nenhum dado de cliente. Nomes de
+clientes e o desenho interno das travas não fazem parte desta vitrine. Contato pelo site
 [jgmtech.com.br](https://jgmtech.com.br).

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """A fix only merges with a regression test.
 
+A teaching example; it is not the production code.
+
 If the pull request title or any commit message says it is a fix, the diff must add or change a test file. Single file,
 standard library only: it works in any repository by copying just this file and calling it from CI on pull_request.
 
