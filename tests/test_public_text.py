@@ -24,7 +24,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-DIGITS = r"\d+(?:k|\+)?"
+DIGITS = r"\d+(?:[.,]\d+)*(?:k|\+)?"  # 37, 4,812, 4.812, 1.5k, 74+
 WORDS_EN = r"(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve" \
            r"|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen" \
            r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety" \
@@ -119,14 +119,14 @@ class TheRuleItself(unittest.TestCase):
     """Samples with invented numbers. Each one is built from a template, so this file passes its own scan."""
 
     LONG_ROW = 400
-    INVENTED_DIGITS = ["37", "4,812", "61k", "74+"]
+    INVENTED_DIGITS = ["37", "4,812", "4.812", "37.000", "1.5k", "61k", "74+"]
     # one sample for every kind of number word, in both languages
     INVENTED_WORDS = ["two", "fourteen", "seventy", "thirty-seven", "a dozen", "hundreds of", "thousands of",
                       "duas", "dezenove", "quatorze", "setenta", "trinta e sete", "uma dúzia de", "cem", "mil",
                       "centenas de"]
     CAUGHT = [
         "{n} agents", "{n} helper agents", "{n} small locks", "{n} saved commands", "{n} commits",
-        "{n} old repos", "{n} repositories", "{n} agentes", "{n} travas", "{n} comandos", "{n} repositórios",
+        "{n} old repos", "{n} repository", "{n} repositories", "{n} agentes", "{n} travas", "{n} comandos", "{n} repositórios",
         "Agents: {n}", "| Agents | {n} |", "travas ({n})", "Box<br/>{n} agents", "{n}<br/>agents",
         "We run {n} commands a day",
         # the same text with a line break in the middle
@@ -172,8 +172,9 @@ class TheRuleItself(unittest.TestCase):
         for verb in self.ALL_READER_VERBS:
             for opener in self.ALL_OPENERS:
                 for noun in ("commands", "comandos"):
-                    text = f"{opener}{verb} {n} {noun}"
-                    self.assertEqual(findings(text), [], text)
+                    for gap in (" ", "\n" + " " * 20):  # the verb and the number may sit on two lines
+                        text = f"{opener}{verb}{gap}{n} {noun}"
+                        self.assertEqual(findings(text), [], text)
                 text = f"{opener}{verb.capitalize()} {n} agents."
                 self.assertTrue(findings(text), "not caught: " + text)
             self.assertTrue(findings(f"We {verb} {n} commands a day"), verb)
