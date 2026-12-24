@@ -623,6 +623,13 @@ class FixHasTestRules(GitRepo):
         self.assertEqual(self.check("--output=" + out, "HEAD", "--title", "feat: nothing"), 2)
         self.assertFalse(os.path.exists(out + "..HEAD"))
         self.assertEqual(self.check("main", "HEAD", "--title", "feat: nothing"), 0)
+        calls = []
+        with mock.patch.object(fix_has_test, "git", side_effect=lambda *a: calls.append(a) or ""), \
+                contextlib.redirect_stdout(io.StringIO()):
+            fix_has_test.main(["main", "HEAD", "--title", "t"])
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call[-2], "--end-of-options", call)
         with mock.patch.object(fix_has_test, "git", side_effect=RuntimeError("boom")), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(fix_has_test.main(["main", "HEAD", "--title", "t"]), 2)
@@ -916,7 +923,9 @@ class Workflow(unittest.TestCase):
             self.assertRegex(action, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
 
     def test_the_tests_run_on_every_python(self):
-        self.assertIn('python-version: ["3.9", "3.12", "3.15"]', self.text())
+        self.assertEqual(re.findall(r'^\s+- python-version: "([\d.]+)"$', self.text(), re.M), ["3.9", "3.12", "3.15"])
+        self.assertIn("python-version: ${{ matrix.python-version }}", self.text())
+        self.assertIn("fail-fast: false", self.text())
 
 
 # ---------------------------------------------------------------------------------------------------- rules and tests
