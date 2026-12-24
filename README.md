@@ -17,7 +17,7 @@ Anthropic's Claude (Claude Code, hooks, subagents and skills).
 ## What it is
 
 Most "AI in the company" setups are one chat window and a lot of trust. This one is built the other way around: the
-agents do the work, and the system makes the dangerous things impossible without the owner's explicit word.
+agents do the work, and the risky actions wait for the owner's explicit word.
 
 | Piece | What it does |
 |---|---|
@@ -41,9 +41,9 @@ flowchart TB
     main --> subs
   end
 
-  subgraph locks["Safety layer (hooks, run before every tool call)"]
+  subgraph locks["Safety layer (hooks, run before tool calls)"]
     send["Send gate<br/>needs the owner's 'send'"]
-    wall["Data wall<br/>company A never touches company B"]
+    wall["Data wall<br/>a session touches only its own folder"]
   end
 
   subgraph memory["Memory that survives compaction"]
@@ -99,8 +99,8 @@ Run the tests with `python3 -m unittest discover -s tests` (Python 3.9 or later,
 
 ## What these examples do
 
-- The send gate denies a send tool unless the owner's last message is an explicit order to send.
-- The data wall denies a file tool call that touches another company's folder.
+- The send gate allows a send tool only when the latest entry it does not skip is the owner's explicit order to send.
+- The data wall allows only paths inside the session's own folder (or a declared shared folder); everything else is denied.
 - The send gate and the data wall deny any input outside their closed format, and any error while deciding.
 - The CI check refuses a fix that adds or changes no test file, and this repository runs it on its own pull requests.
 - The open-items ledger never blocks work: when it fails, it says so in a visible message.
@@ -110,11 +110,23 @@ Run the tests with `python3 -m unittest discover -s tests` (Python 3.9 or later,
 
 - The data wall does not read shell commands. A command has many ways to reach a file; walling those off needs the
   operating system's own permissions, such as a separate user account for each company.
-- The data wall checks the folder a search starts from. Links inside that folder that lead elsewhere are not followed.
+- The data wall checks the folder a search starts from, not the links inside that folder.
+- The data wall denies every folder that is not declared, temporary folders included, and every path written with
+  .., a space at either end or another unusual form, even when it would lead somewhere allowed.
 - The data wall denies an empty text value, so it also denies writing an empty file or an edit that deletes text.
+- The data wall follows links in the working directory too: a session whose working directory is a link into a
+  company's folder belongs to that company. A hard link inside an allowed folder counts as part of that folder.
+- The send gate gates only the exact tool names it lists; a send tool with another name, such as sendMessage or
+  send-email, is not gated.
+- One order to send covers every send until the owner's next message.
+- The send gate knows only a few kinds of transcript entries. Any other entry after the order, including a message
+  typed while the agent works, makes it deny, so it denies more often than it needs to.
 - The send gate trusts the transcript path it is given; it cannot tell whether that file is the session's real
   conversation.
-- The fix check reads words, not intent: a fix described without the word passes, and any changed test file counts.
+- The fix check reads words, not intent: a fix described without the word passes, and any test file with new
+  content counts, even one that tests nothing or one that only weakens a test.
+- The ledger checks that a proof exists, not that it proves anything: any existing file or any github.com link
+  closes an item.
 - None of the examples resists someone who can change its files, its settings or its configuration.
 
 ## Design rules we hold ourselves to
@@ -139,8 +151,8 @@ use, copy, modify or distribute it is granted. See [LICENSE](LICENSE). For a com
 agentes para cada empresa, travas em tudo que envia, gasta ou apaga, e muros de dado entre as empresas. Hoje roda três
 empresas: a nossa holding, uma rede de negócios e uma empresa de recrutamento.
 
-Peças: times de agentes por empresa; travas que rodam antes de cada ação (nada sai no nome do dono sem o "envia"
-dele); quatro portões que só o dono decide; muros de dado (só o método cruza de empresa); livro de pendências que
+Peças: times de agentes por empresa; travas que rodam antes das ações de risco (o envio no nome do dono espera o
+"envia" dele); quatro portões que só o dono decide; muros de dado (só o método cruza de empresa); livro de pendências que
 sobrevive à compactação da conversa; teste de regressão obrigatório em todo conserto; e um relógio único para tudo que
 é agendado.
 

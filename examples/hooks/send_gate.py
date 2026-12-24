@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send gate: a send tool runs only right after the owner's explicit order to send (Claude Code PreToolUse hook).
+"""Send gate: a send tool runs only after the owner's explicit order to send (Claude Code PreToolUse hook).
 
 Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example written for this page; it is not the production code.
@@ -12,14 +12,21 @@ Closed input format. Anything else is denied, whatever the tool:
   non-empty text "type".
 read_event checks the hook input before anything else runs; read_transcript checks the transcript as it reads it.
 
+The gate skips only the entries it knows carry no new word from the owner: the agent's speech (type assistant, role
+assistant), tool results, and the records in PROGRAM_RECORDS. The first entry it does not skip, reading from the end,
+decides. Real transcripts hold more kinds of entries than this list, so the gate denies more often than it needs to.
+
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
-- A tool whose name ends in one of SEND_NAMES, on any server, needs the owner's order; any other tool passes.
-- The owner's last message is the last transcript entry with type user and role user.
+- A tool named exactly one of SEND_NAMES, alone or after a server prefix ending in __, needs the owner's order; any other name passes, even sendMessage or send-email.
+- The entry that decides is the last one that is not the agent's speech, a tool result or a record from PROGRAM_RECORDS.
+- An owner message is an entry with type user and role user, without isMeta, isSidechain or isCompactSummary, and with no origin or a human one.
 - An entry whose content is only tool results is not a message from the owner.
-- An order is the whole message: send, send it, go ahead and send, ship it, optionally with now.
+- Any other entry, such as a message the owner typed during the turn, decides the call and is not an order.
+- An order is the whole message: send, send it, go ahead and send, ship it, optionally with now, in plain ASCII letters.
 - A question, a condition, a negation or a later time is not an order.
 - A message longer than MAX_ORDER_CHARS is not an order, and the order pattern only reads text within that limit.
 - Words written by the agent never count as the owner's order.
+- One order allows every send until the owner's next message.
 - A last owner message that is an image, an empty list, a block without a type, or anything but text is not an order.
 - A user entry without a message, a role, or content is not an order.
 - A hook input outside the closed format is denied, whatever the tool.
@@ -44,13 +51,15 @@ SEND_TOOL = re.compile(r"(?:.*__)?(?:" + "|".join(SEND_NAMES) + r")")
 ORDER = re.compile(
     r"(?:ok[, ]+)?(?:go ahead and )?(?:send|ship|dispatch)(?: it| this| that| the (?:email|message|reply))?"
     r"(?: now)?[.!]?",
-    re.I,
+    re.I | re.ASCII,   # ASCII: a look-alike letter from another alphabet is not the word
 )
 
 REFUSAL = ("Blocked by the send gate: this sends something in the owner's name. Show him the final text and wait "
            "until his latest message is just 'send'.")
 
-TOOL_RESULTS_ONLY = object()   # marker: an entry that is not something the owner said
+PROGRAM_RECORDS = ("file-history-snapshot",)   # entry types the program writes with no one's words in them
+OWNER_MARKS = ("isMeta", "isSidechain", "isCompactSummary")   # absent or false on a message the owner typed
+HUMAN_ORIGIN = {"kind": "human"}
 
 
 def _strict_object(pairs):
@@ -96,24 +105,46 @@ def read_event(data):
     return event["tool_name"], event["transcript_path"]
 
 
-def owner_said(entry):
-    """What a type-user entry says: its text, None when it is not plain text, or TOOL_RESULTS_ONLY."""
+def _message(entry, entry_type, role):
+    """The message of an entry with this type and role, or None."""
     message = entry.get("message")
-    if not isinstance(message, dict) or message.get("role") != "user":
+    if entry.get("type") != entry_type or not isinstance(message, dict) or message.get("role") != role:
+        return None
+    return message
+
+
+def is_skipped(entry):
+    """True for an entry that carries no new word from the owner: agent speech, tool results, a program record."""
+    if _message(entry, "assistant", "assistant") is not None:
+        return True
+    if entry.get("type") in PROGRAM_RECORDS and "message" not in entry:
+        return True
+    message = _message(entry, "user", "user")
+    content = message.get("content") if message is not None else None
+    return (isinstance(content, list) and len(content) > 0
+            and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in content))
+
+
+def owner_said(entry):
+    """The text of a message the owner typed, or None for anything else."""
+    message = _message(entry, "user", "user")
+    if message is None:
+        return None
+    if any(entry.get(mark, False) is not False for mark in OWNER_MARKS):
+        return None
+    if "origin" in entry and entry["origin"] != HUMAN_ORIGIN:
         return None
     content = message.get("content")
     if isinstance(content, str):
         return content
-    if isinstance(content, list) and content:
-        if all(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-            return TOOL_RESULTS_ONLY
-        if all(isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in content):
-            return "\n".join(b["text"] for b in content)
+    if isinstance(content, list) and content and all(
+            isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in content):
+        return "\n".join(b["text"] for b in content)
     return None
 
 
 def read_transcript(path):
-    """The owner's last message (text, or None when it is not plain text). Raises outside the closed format."""
+    """The entry that decides: the last one that is not skipped, or None. Raises outside the closed format."""
     if not stat.S_ISREG(os.stat(path).st_mode):
         raise ValueError("transcript is not a regular file")
     with open(path, "rb") as f:
@@ -125,11 +156,8 @@ def read_transcript(path):
         entry = parse_json(line)
         if not isinstance(entry, dict) or not isinstance(entry.get("type"), str) or not entry["type"]:
             raise ValueError(f"line {number} is not an object with a type")
-        if entry["type"] != "user":
-            continue
-        said = owner_said(entry)
-        if said is not TOOL_RESULTS_ONLY:
-            last = said
+        if not is_skipped(entry):
+            last = entry
     return last
 
 
@@ -143,7 +171,8 @@ def decide(tool_name, transcript_path):
     """None to allow, or the refusal reason. Raises when the transcript is outside the closed format."""
     if not SEND_TOOL.fullmatch(tool_name):
         return None
-    return None if is_order(read_transcript(transcript_path)) else REFUSAL
+    last = read_transcript(transcript_path)
+    return None if last is not None and is_order(owner_said(last)) else REFUSAL
 
 
 def main():

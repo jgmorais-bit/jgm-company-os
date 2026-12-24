@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data wall: the file tools of a session in one company's folder never touch another company's folder (PreToolUse).
+"""Data wall: a file tool call may touch only the session's own company folder or a declared shared folder (PreToolUse).
 
 Incomplete on purpose. Do not rely on it to protect anything.
 A teaching example written for this page; it is not the production code.
@@ -7,26 +7,26 @@ A teaching example written for this page; it is not the production code.
 Covers the file tools in TOOLS (Read, Edit, Write, NotebookEdit, Grep, Glob). It does not read shell commands: a
 command has many ways to reach a file, and walling those off is a job for the operating system's own permissions.
 
-Usage: data_wall.py CONFIG, where CONFIG is the absolute path of a JSON file mapping company -> root folder:
-    {"holding": "/work/holding", "client-a": "/work/client-a"}
+Usage: data_wall.py CONFIG, where CONFIG is the absolute path of a JSON file:
+    {"companies": {"holding": "/work/holding", "client-a": "/work/client-a"}, "shared": ["/work/method"]}
 
 Closed input format. Anything else is denied:
-- configuration: a regular file of at most MAX_CONFIG_BYTES of UTF-8 JSON; an object with 1 to MAX_COMPANIES entries;
-  each name is lowercase letters, digits and "-"; each root is an absolute path to an existing folder that is not
-  "/"; no two names or roots are the same and no root sits inside another.
+- configuration: a regular file of at most MAX_CONFIG_BYTES of UTF-8 JSON; an object with exactly two keys:
+  "companies", an object with 1 to MAX_FOLDERS entries, and "shared", a list of at most MAX_FOLDERS entries; each
+  company name is lowercase letters, digits and "-"; each folder is an absolute path to an existing folder that is not
+  "/"; no two folders are the same and no folder sits inside another.
 - hook input on stdin: at most MAX_EVENT_BYTES of UTF-8 JSON; one object with "hook_event_name" equal to
-  "PreToolUse", a "tool_name" from TOOLS, an absolute "cwd" that is an existing folder and a "tool_input" object.
-  Other top-level keys are not read.
+  "PreToolUse", a "tool_name" from TOOLS, a plain absolute "cwd" that is an existing folder and a "tool_input"
+  object. Other top-level keys are not read.
 - tool_input: only the keys TOOLS lists for that tool, each with its type; every required key present; no empty text;
   no negative number. A duplicate key, NaN or Infinity is not accepted as JSON here.
 load_companies and read_event check everything before decide runs.
 
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
-- A session belongs to the company whose root folder contains its working directory.
-- A session may touch its own company's folder and folders outside every company.
-- A session never touches another company's folder, and a session outside every company touches no company folder.
-- Paths are compared after resolving ~, relative paths, .., symbolic links and letter case.
-- A search whose folder contains another company's folder is denied.
+- The session's own folder is the folder of the company that contains its working directory; outside every company it has none.
+- It allows only paths inside the session's own folder (or a declared shared folder); everything else is denied.
+- A path is read only as written: absolute, ~ or starting with ~/, or a plain relative path; never .., ~name, a control character, a backslash, or a space at either end.
+- A path is compared after following symbolic links, letter for letter, so any other spelling of an allowed folder is denied.
 - Grep and Glob without a path search the working directory.
 - A Glob pattern or a Grep glob is relative and uses only letters, digits, spaces and the marks * ? . _ - /, without ..
 - A tool outside TOOLS is denied.
@@ -43,7 +43,7 @@ import unicodedata
 
 MAX_EVENT_BYTES = 1024 * 1024
 MAX_CONFIG_BYTES = 64 * 1024
-MAX_COMPANIES = 64
+MAX_FOLDERS = 64
 
 PATH, GLOB, TEXT, COUNT, FLAG = "path", "glob", "text", "count", "flag"
 # tool -> {key: (kind, required)}
@@ -63,6 +63,9 @@ TOOLS = {
 SEARCH_TOOLS = ("Grep", "Glob")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 SAFE_GLOB = re.compile(r"(?!/)(?!.*\.\.)[\w*?. /-]+")
+# Unicode categories never accepted in a path: control, format, private use, surrogate, unassigned, line and
+# paragraph separators.
+NOT_IN_A_PATH = ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp")
 
 
 def _strict_object(pairs):
@@ -90,37 +93,58 @@ def read_bytes(stream, limit):
     return data
 
 
+def inside(real, folder):
+    """True when real is folder or sits below it, compared letter for letter."""
+    return real == folder or real.startswith(folder + "/")
+
+
 def same_form(real):
-    """The form two paths are compared in: one Unicode form, one letter case."""
+    """One Unicode form and one letter case: two configured folders that differ only there are the same."""
     return unicodedata.normalize("NFC", real).casefold()
 
 
 def load_companies(config_path):
-    """company -> comparable real root. Raises ValueError outside the closed format."""
+    """({company: real folder}, [real shared folder]). Raises ValueError outside the closed format."""
     if not isinstance(config_path, str) or not os.path.isabs(config_path):
         raise ValueError("the configuration path is not absolute")
     if not stat.S_ISREG(os.stat(config_path).st_mode):
         raise ValueError("the configuration is not a regular file")
     with open(config_path, "rb") as f:
         raw = parse_json(read_bytes(f, MAX_CONFIG_BYTES))
-    if not isinstance(raw, dict) or not 1 <= len(raw) <= MAX_COMPANIES:
-        raise ValueError("the configuration is not an object with 1 to MAX_COMPANIES entries")
-    companies = {}
-    for name, root in raw.items():
-        if not NAME.fullmatch(name):
-            raise ValueError("a company name is not in the closed format")
-        if not isinstance(root, str) or not os.path.isabs(root) or not os.path.isdir(root):
-            raise ValueError("a root is not an absolute path to an existing folder")
-        real = same_form(os.path.realpath(root))
+    if not isinstance(raw, dict) or set(raw) != {"companies", "shared"}:
+        raise ValueError("the configuration is not an object with the keys companies and shared")
+    named, shared = raw["companies"], raw["shared"]
+    if not isinstance(named, dict) or not 1 <= len(named) <= MAX_FOLDERS:
+        raise ValueError("companies is not an object with 1 to MAX_FOLDERS entries")
+    if not isinstance(shared, list) or len(shared) > MAX_FOLDERS:
+        raise ValueError("shared is not a list of at most MAX_FOLDERS entries")
+    if not all(NAME.fullmatch(name) for name in named):
+        raise ValueError("a company name is not in the closed format")
+    folders = []
+    for folder in list(named.values()) + shared:
+        if not isinstance(folder, str) or not os.path.isabs(folder) or not os.path.isdir(folder):
+            raise ValueError("a folder is not an absolute path to an existing folder")
+        real = os.path.realpath(folder)
         if real == "/":
-            raise ValueError("a root is /")
-        companies[name] = real
-    roots = list(companies.values())
-    for i, a in enumerate(roots):
-        for j, b in enumerate(roots):
-            if i != j and (a == b or b.startswith(a + "/")):
-                raise ValueError("two roots are the same, or one sits inside another")
-    return companies
+            raise ValueError("a folder is /")
+        folders.append(real)
+    forms = [same_form(f) for f in folders]
+    for i, a in enumerate(forms):
+        for j, b in enumerate(forms):
+            if i != j and inside(b, a):
+                raise ValueError("two folders are the same, or one sits inside another")
+    return dict(zip(named, folders)), folders[len(named):]
+
+
+def plain_path(path):
+    """True only for a path written in a plain form: absolute, ~, ~/..., or relative; no .., no odd character."""
+    if path != path.strip() or "\\" in path:
+        return False
+    if any(unicodedata.category(ch) in NOT_IN_A_PATH for ch in path):
+        return False
+    if path.startswith("~") and path != "~" and not path.startswith("~/"):
+        return False
+    return ".." not in path.split("/")
 
 
 def check_value(kind, value):
@@ -130,7 +154,9 @@ def check_value(kind, value):
         return type(value) is int and value >= 0
     if not isinstance(value, str) or not value or "\x00" in value:
         return False
-    return kind != GLOB or SAFE_GLOB.fullmatch(value) is not None
+    if kind == GLOB:
+        return SAFE_GLOB.fullmatch(value) is not None
+    return kind != PATH or plain_path(value)
 
 
 def read_event(data):
@@ -146,8 +172,8 @@ def read_event(data):
     tool, cwd, tool_input = event["tool_name"], event["cwd"], event["tool_input"]
     if not isinstance(tool, str) or tool not in TOOLS:
         raise ValueError("a tool this wall does not cover")
-    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
-        raise ValueError("cwd is not an absolute path to an existing folder")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not plain_path(cwd) or not os.path.isdir(cwd):
+        raise ValueError("cwd is not a plain absolute path to an existing folder")
     if not isinstance(tool_input, dict):
         raise ValueError("tool_input is not an object")
     schema = TOOLS[tool]
@@ -161,34 +187,37 @@ def read_event(data):
 
 
 def resolve(path, cwd):
+    """The real path, symbolic links followed. Raises ValueError for a path that is not in a plain form."""
+    if not plain_path(path):
+        raise ValueError("a path that is not in a plain form")
     expanded = os.path.expanduser(path)
     if expanded.startswith("~"):
         raise ValueError("a home folder that cannot be resolved")
-    return same_form(os.path.realpath(os.path.join(cwd, expanded)))   # join keeps an absolute path as it is
+    return os.path.realpath(os.path.join(cwd, expanded))   # join keeps an absolute path as it is
 
 
-def company_of(real, companies):
-    for name, root in companies.items():
-        if real == root or real.startswith(root + "/"):
-            return name
+def own_folder(cwd, companies):
+    """The folder of the company that contains cwd, or None."""
+    real = resolve(cwd, cwd)
+    for folder in companies.values():
+        if inside(real, folder):
+            return folder
     return None
 
 
-def decide(tool, cwd, tool_input, companies):
+def decide(tool, cwd, tool_input, config):
     """None to allow, or the refusal reason."""
-    mine = company_of(resolve(cwd, cwd), companies)
-    where = f"company '{mine}'" if mine else "the shared method workspace"
+    companies, shared = config
+    own = own_folder(cwd, companies)
+    allowed = ([own] if own else []) + shared
     targets = [tool_input[k] for k, (kind, _) in TOOLS[tool].items() if kind == PATH and k in tool_input]
     if tool in SEARCH_TOOLS and not targets:
         targets = [cwd]
     for raw in targets:
         real = resolve(raw, cwd)
-        touched = {company_of(real, companies)}
-        if tool in SEARCH_TOOLS:   # a search also reads every company folder below its folder
-            touched |= {name for name, root in companies.items() if root.startswith(real.rstrip("/") + "/")}
-        for target in sorted(t for t in touched if t is not None and t != mine):
-            return (f"Blocked by the data wall: this session belongs to {where} and the call touches "
-                    f"company '{target}'. Open a session in that company's folder instead.")
+        if not any(inside(real, folder) for folder in allowed):
+            return ("Blocked by the data wall: a session may touch only its own company folder or a declared shared "
+                    "folder, and this path is outside them. Open a session in the right folder instead.")
     return None
 
 
@@ -197,8 +226,8 @@ def main():
     try:
         if len(argv) != 1:
             raise ValueError("usage: data_wall.py CONFIG")
-        companies = load_companies(argv[0])
-        reason = decide(*read_event(read_bytes(sys.stdin.buffer, MAX_EVENT_BYTES)), companies)
+        config = load_companies(argv[0])
+        reason = decide(*read_event(read_bytes(sys.stdin.buffer, MAX_EVENT_BYTES)), config)
     except Exception as exc:  # in doubt, deny: a hook that crashes would let the call through
         reason = f"Blocked by the data wall: could not decide ({exc.__class__.__name__}); call denied."
     if reason:

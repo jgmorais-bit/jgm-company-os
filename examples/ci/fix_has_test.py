@@ -9,11 +9,15 @@ Usage: python3 fix_has_test.py BASE HEAD --title "pull request title"
   arguments ends with exit 2.
 Exit 0 when fine; exit 1 with "fix without a regression test"; exit 2 when the arguments or git cannot be read.
 
+The change is read from the version it started from (the merge base of BASE and HEAD) to HEAD. Its test files
+are compared with every file the base and the version it started from ever had.
+
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
 - A change is a fix when its title or a commit message line has the word fix, fixes, fixed, fixing, bugfix or hotfix, in any case.
-- A line that starts with Revert is not a fix.
+- A line in the form git writes for a revert, Revert "...", is not a fix.
 - A fix must add or change a test file: a file under tests/, test/ or __tests__/, or named test_*, *_test.*, *.test.* or *.spec.*.
-- A deleted test, or a test renamed or copied without a change, does not count.
+- A test file counts only when its content is in no file of the base or of its history: a deleted, renamed or copied test, a test brought back from an older version, or a test whose permission alone changed, does not count.
+- Only the commits of the change count: the change is read from the version it started from.
 - A change made only of added or changed plain .md files is exempt, unless one sits in a folder that steers an agent or starts with a dot.
 - Bad arguments or a git error end with exit 2, never with a pass.
 """
@@ -22,12 +26,14 @@ import subprocess
 import sys
 
 RE_FIX = re.compile(r"\b(?:bug|hot)?fix(?:es|ed|ing)?\b", re.I)
-RE_REVERT = re.compile(r"^\s*revert\b", re.I)
+RE_REVERT = re.compile(r'^\s*Revert "')   # the form git writes: Revert "subject"
 RE_TEST = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.test\.[^/]+$|_test\.[^/]+$|\.spec\.[^/]+$", re.I)
+RE_HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # a document that steers an agent, or is a rule, counts as behaviour, not as "just docs"
 AGENT_FOLDERS = {"agents", "skills", "commands", "hooks", "rules", "prompts"}
 AGENT_NAMES = ("claude", "skill", "agents", "rules_", "policy_")
-UNCHANGED_COPY = ("R100", "C100")   # renamed or copied with no change in the content
+STATUSES = ("A", "M", "D", "T")   # what `git diff --no-renames` reports; anything else is an error
+FILE_MODES = ("100644", "100755")  # a regular file; a link or a submodule is not a test file
 
 
 class Usage(Exception):
@@ -35,7 +41,7 @@ class Usage(Exception):
 
 
 def is_fix(title, messages=()):
-    """A title or commit message line that is a fix. A line starting with "Revert" is not."""
+    """A title or commit message line that is a fix. A line in git's form Revert "..." is not."""
     return any(not RE_REVERT.search(t) and RE_FIX.search(t) for t in [title, *messages] if t)
 
 
@@ -44,7 +50,7 @@ def is_test_file(path):
 
 
 def only_plain_docs(files):
-    """files: list of (status, path). True only if every file is a plain .md, added or modified (not deleted/renamed)."""
+    """files: list of (status, path). True only if every file is a plain .md, added or modified."""
     if not files:
         return False
     for status, path in files:
@@ -56,17 +62,13 @@ def only_plain_docs(files):
     return True
 
 
-def counts_as_test(files):
-    """Added (A), modified (M), or renamed or copied with a change (R or C under 100) test files count."""
-    return any(status[:1] in "AMRC" and status not in UNCHANGED_COPY and is_test_file(path)
-               for status, path in files)
-
-
-def verdict(title, messages, files):
-    """None if it passes; the refusal text if not."""
+def verdict(title, messages, files, fresh):
+    """None if it passes; the refusal text if not. fresh: the paths whose content is in no earlier file."""
     if not is_fix(title, messages):
         return None
-    if only_plain_docs([(s[:1], p) for s, p in files]) or counts_as_test(files):
+    if only_plain_docs(files):
+        return None
+    if any(status in ("A", "M", "T") and is_test_file(path) and path in fresh for status, path in files):
         return None
     return "fix without a regression test"
 
@@ -85,32 +87,59 @@ def git(*args):
     return r.stdout.decode("utf-8")
 
 
+def full_hash(output):
+    value = output.strip()
+    if not RE_HASH.fullmatch(value):
+        raise RuntimeError("unexpected git output")
+    return value
+
+
 def changed_files(raw):
-    """(status, path) from `git diff --name-status -z`; a rename or copy keeps its new name."""
+    """(status, path) from `git diff --name-status --no-renames -z`."""
     fields = raw.split("\x00")
     if fields and fields[-1] == "":
         fields.pop()
-    files, i = [], 0
-    while i < len(fields):
-        status = fields[i]
-        width = 2 if status[:1] in ("R", "C") else 1
-        if not status or i + width >= len(fields):
-            raise RuntimeError("unexpected git diff output")
-        files.append((status, fields[i + width]))
-        i += 1 + width
+    if len(fields) % 2:
+        raise RuntimeError("unexpected git diff output")
+    files = list(zip(fields[0::2], fields[1::2]))
+    if any(status not in STATUSES or not path for status, path in files):
+        raise RuntimeError("unexpected git diff output")
     return files
+
+
+def tree(raw):
+    """{path: (mode, object)} from `git ls-tree -r -z --full-tree`."""
+    entries = {}
+    for field in raw.split("\x00"):
+        if not field:
+            continue
+        meta, sep, path = field.partition("\t")
+        parts = meta.split(" ")
+        if not sep or not path or len(parts) != 3:
+            raise RuntimeError("unexpected git ls-tree output")
+        entries[path] = (parts[0], parts[2])
+    return entries
 
 
 def main(argv):
     try:
         base, head, title = parse_args(argv)
-        messages = [line for line in git("log", "--format=%B%x00", "--end-of-options", f"{base}..{head}").replace("\x00", "\n").splitlines()
-                    if line.strip()]
-        files = changed_files(git("diff", "--name-status", "-z", "-M", "--no-color", "--end-of-options", f"{base}...{head}"))
+        base = full_hash(git("rev-parse", "--verify", "--end-of-options", base + "^{commit}"))
+        head = full_hash(git("rev-parse", "--verify", "--end-of-options", head + "^{commit}"))
+        start = full_hash(git("merge-base", "--end-of-options", base, head))
+        messages = [line for line in git("log", "--format=%B%x00", "--end-of-options", f"{base}..{head}")
+                    .replace("\x00", "\n").splitlines() if line.strip()]
+        files = changed_files(git("diff", "--name-status", "--no-renames", "-z", "--no-color",
+                                  "--end-of-options", start, head))
+        before = set(git("rev-list", "--objects", "--no-object-names", "--end-of-options", base, start).split())
+        if not before or not all(RE_HASH.fullmatch(obj) for obj in before):
+            raise RuntimeError("unexpected git rev-list output")
+        after = tree(git("ls-tree", "-r", "-z", "--full-tree", "--end-of-options", head))
+        fresh = {path for path, (mode, obj) in after.items() if mode in FILE_MODES and obj not in before}
     except Exception as exc:   # never passes silently
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    reason = verdict(title, messages, files)
+    reason = verdict(title, messages, files, fresh)
     if reason:
         print("refused: " + reason)
         return 1

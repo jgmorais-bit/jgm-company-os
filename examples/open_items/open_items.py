@@ -2,9 +2,11 @@
 """Open-items ledger: nothing the owner asked for disappears when the conversation is compacted.
 
 Incomplete on purpose. Do not rely on it to protect anything.
-A teaching example written for this page; it is not the production code. Long agent sessions get compacted (summarised) to fit the context window, and a
-summary drops details: a request made two hours ago can silently vanish. The ledger keeps every request outside the
-conversation and hands the full list back after each compaction.
+A teaching example written for this page; it is not the production code.
+
+Long agent sessions get compacted (summarised) to fit the context window, and a summary drops details: a request
+made two hours ago can silently vanish. The ledger keeps every request outside the conversation and hands the list
+back after each compaction.
 
 The ledger is one append-only JSON Lines file, kept OUTSIDE git (OPEN_ITEMS_DIR, default ./.open_items). Line types:
     {"t": "open",  "id": ..., "at": ..., "text": ...}
@@ -13,18 +15,22 @@ Lines are never rewritten; the state is the sum of the lines. Opening the same t
 
 Commands:
     open "text"                    add an item
-    close ID --proof "..."         close it; the proof is CHECKED (an existing file, a git commit that exists in this
-                                   repository, or a github.com link); anything else is refused with exit 2
+    close ID --proof "..."         close it; the proof is CHECKED (an existing file, not a folder; a git commit
+                                   that exists in this repository; or a github.com link); anything else is refused
+                                   with exit 2
     list                           print the open items
     hook-prompt                    UserPromptSubmit hook: every owner message that is not a short reply opens an item
     hook-compact                   SessionStart(compact) hook: re-inject every open item into the new context
 
 Rules (each sentence is the docstring of a test in tests/test_examples.py):
-- An item closes only with proof: an existing file, a commit in this repository, or a github.com link.
+- An item closes only with proof: an existing file (not a folder), a commit in this repository, or a github.com link.
 - Every owner message that is not a short reply opens an item.
+- A request that is already open adds no new line; one that was closed opens again.
+- The ledger file can be read only by its owner, and a folder the ledger creates can be opened only by its owner.
 - After a compaction every open item is handed back, up to INJECT_LIMIT characters, then the path of the full ledger.
+- An item longer than ITEM_CHARS is handed back cut, and says it was cut.
 - A hook input that is not a UTF-8 JSON object with a non-empty text prompt gives a visible warning.
-- A damaged ledger line gives a visible warning.
+- A damaged ledger line, even one that is not UTF-8, is nested too deep or has no line end, gives a visible warning and does not stop the rest from being read or written.
 - A hook never blocks the session: it exits 0.
 """
 import datetime as dt
@@ -37,6 +43,7 @@ import sys
 
 SHORT_REPLIES = {"ok", "yes", "no", "sure", "go", "1", "2", "3", "done", "thanks"}   # closed list: these do not open items
 INJECT_LIMIT = 6000      # characters re-injected after compaction; the rest is pointed to by path
+ITEM_CHARS = 200         # characters of one item handed back; a longer item says it was cut
 MAX_EVENT_BYTES = 1024 * 1024
 
 
@@ -56,8 +63,12 @@ def item_id(text):
 
 def append(entry):
     path = ledger_path()
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "r+b") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(size - 1, 0))
+        cut = size > 0 and f.read(1) != b"\n"            # a last line cut short must not swallow this one
+        f.write((b"\n" if cut else b"") + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
     os.chmod(path, 0o600)
 
 
@@ -65,7 +76,7 @@ def well_formed(line):
     """The entry on a ledger line, or None when the line is damaged."""
     try:
         e = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(e, dict) or e.get("t") not in ("open", "close") or not isinstance(e.get("id"), str):
         return None
@@ -78,9 +89,14 @@ def read_state():
     """Return (open items as {id: entry} in insertion order, number of unreadable lines)."""
     items, bad = {}, 0
     try:
-        with open(ledger_path(), encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
+        with open(ledger_path(), "rb") as f:
+            for raw in f:
+                if not raw.strip():
+                    continue
+                try:
+                    line = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    bad += 1
                     continue
                 e = well_formed(line)
                 if e is None:
@@ -111,7 +127,7 @@ def proof_is_valid(proof):
         return False
     if re.match(r"^https://github\.com/\S+$", proof):
         return True
-    if os.path.exists(proof):
+    if os.path.isfile(proof):
         return True
     if re.fullmatch(r"[0-9a-f]{7,40}", proof):
         r = subprocess.run(["git", "cat-file", "-e", proof + "^{commit}"], capture_output=True)
@@ -135,7 +151,10 @@ def render(items, bad, limit=INJECT_LIMIT):
         lines.append(f"warning: {bad} unreadable line(s) in the ledger")
     used = len(lines[0])
     for e in reversed(list(items.values())):
-        row = f"- [{e['id']}] {e['text'][:200]}"
+        text = e["text"]
+        if len(text) > ITEM_CHARS:
+            text = f"{text[:ITEM_CHARS]} (cut: {len(text) - ITEM_CHARS} more characters)"
+        row = f"- [{e['id']}] {text}"
         if used + len(row) > limit:
             lines.append(f"... more items: read the full ledger at {ledger_path()}")
             break
